@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/menu_watch_later"
+        android:title="@string/action_watch_later" />
+    <item
+        android:id="@+id/menu_bookmark"
+        android:title="@string/action_bookmark" />
+    <item
+        android:id="@+id/menu_download_youtube"
+        android:title="@string/download_dialog_open_youtube" />
+    <item
+        android:id="@+id/menu_share"
+        android:title="@string/action_share" />
+    <item
+        android:id="@+id/menu_remove"
+        android:title="@string/action_remove" />
+</menu>

@@ -1,0 +1,98 @@
+package com.example.web
+
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+
+class WebBridge(
+    private val listener: BridgeListener
+) {
+    interface BridgeListener {
+        fun onPlaybackStateChanged(isPlaying: Boolean)
+        fun onVideoMetaUpdated(url: String, title: String, channelName: String)
+        fun onRouteChanged(url: String)
+        fun onSwipeRefreshAllowedChanged(allowed: Boolean)
+        fun onAdSkipped()
+        fun onShareRequested(url: String, title: String)
+        fun onDownloadRequested(url: String, title: String, channelName: String)
+        fun onSaveRequested(url: String, title: String, channelName: String)
+        fun onSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String)
+        fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int)
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @JavascriptInterface
+    fun setPlayingState(isPlaying: Boolean) {
+        mainHandler.post { listener.onPlaybackStateChanged(isPlaying) }
+    }
+
+    @JavascriptInterface
+    fun updateVideoMeta(url: String?, title: String?, channelName: String?) {
+        if (url.isNullOrBlank()) return
+        val safeTitle = title?.trim().orEmpty()
+        val safeChannel = channelName?.trim().orEmpty()
+        mainHandler.post { listener.onVideoMetaUpdated(url, safeTitle, safeChannel) }
+    }
+
+    @JavascriptInterface
+    fun onSpaRouteChanged(url: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post { listener.onRouteChanged(url) }
+    }
+
+    @JavascriptInterface
+    fun setSwipeRefreshAllowed(allowed: Boolean) {
+        mainHandler.post { listener.onSwipeRefreshAllowedChanged(allowed) }
+    }
+
+    @JavascriptInterface
+    fun notifyAdSkipped() {
+        mainHandler.post { listener.onAdSkipped() }
+    }
+
+    @JavascriptInterface
+    fun requestNativeShare(url: String?, title: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post { listener.onShareRequested(url, title.orEmpty()) }
+    }
+
+    @JavascriptInterface
+    fun requestDownload(url: String?, title: String?, channelName: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post {
+            listener.onDownloadRequested(url, title.orEmpty().trim(), channelName.orEmpty().trim())
+        }
+    }
+
+    @JavascriptInterface
+    fun requestSave(url: String?, title: String?, channelName: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post {
+            listener.onSaveRequested(url, title.orEmpty().trim(), channelName.orEmpty().trim())
+        }
+    }
+
+    @JavascriptInterface
+    fun requestToggleSubscribe(channelName: String?, channelUrl: String?, avatarUrl: String?) {
+        mainHandler.post {
+            listener.onSubscribeRequested(
+                channelName.orEmpty().trim(),
+                channelUrl.orEmpty().trim(),
+                avatarUrl.orEmpty().trim()
+            )
+        }
+    }
+
+    @JavascriptInterface
+    fun reportPlaybackProgress(url: String?, currentTimeSec: Double, durationSec: Double) {
+        if (url.isNullOrBlank()) return
+        val safePos = if (currentTimeSec.isFinite() && currentTimeSec >= 0.0) currentTimeSec.toInt() else 0
+        val safeDur = if (durationSec.isFinite() && durationSec > 0.0) durationSec.toInt() else 0
+        mainHandler.post { listener.onPlaybackProgress(url, safePos, safeDur) }
+    }
+
+    companion object {
+        const val INTERFACE_NAME = "TubeLiteBridge"
+    }
+}

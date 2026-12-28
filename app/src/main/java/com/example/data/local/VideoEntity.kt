@@ -1,0 +1,40 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "saved_videos")
+data class VideoEntity(
+    @PrimaryKey
+    val videoId: String,
+    val url: String,
+    val title: String,
+    val channelName: String,
+    val thumbnailUrl: String,
+    val lastWatchedAt: Long = 0L,
+    val bookmarkedAt: Long = 0L,
+    val watchLaterAt: Long = 0L,
+    val isHistory: Boolean = false,
+    val isBookmark: Boolean = false,
+    val isWatchLater: Boolean = false,
+    val lastPositionSec: Int = 0,
+    val durationSec: Int = 0,
+    val isDownload: Boolean = false,
+    val downloadAt: Long = 0L,
+    val downloadQuality: String = ""
+) {
+    fun hasIncompleteProgress(): Boolean {
+        if (lastPositionSec < MIN_RESUME_SECONDS) return false
+        return durationSec <= 0 || lastPositionSec < durationSec - END_BUFFER_SECONDS
+    }
+
+    fun progressPercent(): Int {
+        if (!hasIncompleteProgress() || durationSec <= 0) return 0
+        return ((lastPositionSec.toLong() * 100L) / durationSec.toLong()).toInt().coerceIn(2, 98)
+    }
+
+    companion object {
+        const val MIN_RESUME_SECONDS = 5
+        const val END_BUFFER_SECONDS = 10
+    }
+}

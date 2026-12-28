@@ -1,0 +1,6 @@
+{
+  "name": "TubeLite",
+  "description": "Fast, lightweight, ad-free mobile video viewer with local watch history, bookmarks, Watch Later, Picture-in-Picture, and fullscreen playback—no sign-in required.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

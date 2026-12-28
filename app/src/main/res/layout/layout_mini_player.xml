@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/miniPlayerCard"
+    android:layout_width="232dp"
+    android:layout_height="130dp"
+    android:layout_marginEnd="12dp"
+    android:layout_marginBottom="12dp"
+    android:clickable="true"
+    android:focusable="true"
+    android:visibility="gone"
+    app:cardBackgroundColor="@color/yt_black"
+    app:cardCornerRadius="14dp"
+    app:cardElevation="16dp"
+    app:strokeColor="#4DFFFFFF"
+    app:strokeWidth="1dp">
+
+    <FrameLayout
+        android:id="@+id/miniVideoContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/yt_black"
+        android:clipChildren="true"
+        android:clipToOutline="true"
+        android:clipToPadding="true">
+
+        <!-- Always visible at alpha=1 so Chromium HWUI never throttles video frame rendering -->
+        <WebView
+            android:id="@+id/miniPlayerWebView"
+            android:layout_width="320dp"
+            android:layout_height="180dp"
+            android:background="@color/yt_black"
+            android:scaleX="0.725"
+            android:scaleY="0.725"
+            android:transformPivotX="0dp"
+            android:transformPivotY="0dp" />
+
+        <!-- Thumbnail placeholder overlaid cleanly until first video frame renders, then fades out -->
+        <ImageView
+            android:id="@+id/ivMiniThumbnail"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/yt_black"
+            android:contentDescription="@string/cd_thumbnail"
+            android:scaleType="centerCrop" />
+
+        <!-- Subtle non-blocking buffering indicator when floating stream buffers -->
+        <ProgressBar
+            android:id="@+id/miniBufferingSpinner"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="center"
+            android:indeterminate="true"
+            android:indeterminateTint="@android:color/white"
+            android:visibility="gone" />
+
+        <!-- Gesture target for drag, edge-snap, swipe-dismiss, and tap-to-toggle controls -->
+        <View
+            android:id="@+id/miniTouchOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/transparent"
+            android:clickable="true"
+            android:contentDescription="@string/cd_mini_player_expand"
+            android:focusable="true" />
+
+        <!-- Auto-hiding translucent floating PiP controls overlay -->
+        <LinearLayout
+            android:id="@+id/miniControlsOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#80000000"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <!-- Top controls row (all 48dp touch targets) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/btnMiniExpand"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_floating_expand"
+                    android:padding="13dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_expand"
+                    app:tint="@android:color/white" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <ImageButton
+                    android:id="@+id/btnMiniMute"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_mini_player_mute"
+                    android:padding="13dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_volume_up"
+                    app:tint="@android:color/white" />
+
+                <ImageButton
+                    android:id="@+id/btnMiniResize"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_mini_player_resize"
+                    android:padding="13dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_pip_resize"
+                    app:tint="@android:color/white" />
+
+                <ImageButton
+                    android:id="@+id/btnMiniClose"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_mini_player_close"
+                    android:padding="13dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close"
+                    app:tint="@android:color/white" />
+            </LinearLayout>
+
+            <!-- Center transport row (-10s, Play/Pause, +10s) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/btnMiniRewind"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_mini_player_rewind_10"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_replay_10"
+                    app:tint="@android:color/white" />
+
+                <ImageButton
+                    android:id="@+id/btnMiniPlayPause"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginHorizontal="6dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_mini_player_pause"
+                    android:padding="10dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_pause"
+                    app:tint="@android:color/white" />
+
+                <ImageButton
+                    android:id="@+id/btnMiniForward"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_mini_player_forward_10"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_forward_10"
+                    app:tint="@android:color/white" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <!-- Elapsed / Total timestamp -->
+            <TextView
+                android:id="@+id/tvMiniTime"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginBottom="5dp"
+                android:background="#88000000"
+                android:includeFontPadding="false"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="2dp"
+                android:textColor="@android:color/white"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Slim live YouTube-red playback progress bar along bottom edge -->
+        <ProgressBar
+            android:id="@+id/miniPlayerProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_gravity="bottom"
+            android:indeterminate="false"
+            android:max="1000"
+            android:progress="0"
+            android:progressBackgroundTint="#55FFFFFF"
+            android:progressTint="@color/yt_red" />
+    </FrameLayout>
+</com.google.android.material.card.MaterialCardView>

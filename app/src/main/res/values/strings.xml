@@ -1,0 +1,239 @@
+<resources>
+    <string name="app_name">TubeLite</string>
+    <string name="splash_tagline">Ad-free • No sign-in</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_shorts">Shorts</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_library">Library</string>
+
+    <!-- Offline / Error -->
+    <string name="offline_title">You\'re offline</string>
+    <string name="offline_subtitle">Check your connection and try again, or browse your saved Library.</string>
+    <string name="offline_retry">Retry</string>
+    <string name="offline_open_library">Open Library</string>
+
+    <!-- Watch Quick Actions -->
+    <string name="action_save_video">Save video</string>
+    <string name="action_watch_later">Watch Later</string>
+    <string name="action_bookmark">Bookmark</string>
+    <string name="action_download_youtube">Download in YouTube</string>
+    <string name="action_share">Share link</string>
+    <string name="action_pip">Picture-in-Picture</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_more_options">More options</string>
+    <string name="action_open_video">Open video</string>
+    <string name="action_clear_list">Clear</string>
+    <string name="action_clear_confirm_title">Clear %1$s?</string>
+    <string name="action_clear_confirm_body">This removes all locally saved entries in this list. Your device preferences stay intact.</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm_clear">Clear all</string>
+
+    <!-- Feedback -->
+    <string name="msg_added_watch_later">Saved to Watch Later</string>
+    <string name="msg_removed_watch_later">Removed from Watch Later</string>
+    <string name="msg_added_bookmark">Bookmarked locally</string>
+    <string name="msg_removed_bookmark">Removed from Bookmarks</string>
+    <string name="msg_item_removed">Removed from list</string>
+    <string name="msg_list_cleared">Cleared %1$s</string>
+    <string name="msg_adblock_enabled">Ad-free engine enabled</string>
+    <string name="msg_adblock_disabled">Ad-free engine paused</string>
+    <string name="msg_reload_to_apply">Reloading current page…</string>
+    <string name="msg_no_active_video">Open a video first to save or share it</string>
+    <string name="msg_pip_unavailable">Picture-in-Picture requires Android 8.0 or newer</string>
+    <string name="msg_external_link_error">No app found to open this link</string>
+    <string name="msg_exit_hint">Press back again to exit</string>
+
+    <!-- Library Screen -->
+    <string name="library_title">Library</string>
+    <string name="library_subtitle">Stored locally on this device • No account needed</string>
+    <string name="adblock_card_title">Ad-Free Engine</string>
+    <string name="adblock_card_desc_on">Blocking ad domains, sponsored cards, and auto-skipping video ads</string>
+    <string name="adblock_card_desc_off">Paused — turn on to resume filtering and ad skipping</string>
+    <string name="adblock_blocked_count">%1$d requests blocked</string>
+    <string name="adblock_reset_count">Reset counter</string>
+    <string name="pref_auto_pip_title">Auto Picture-in-Picture</string>
+    <string name="pref_auto_pip_desc">Keep video playing in a floating window when leaving the app</string>
+    <string name="pref_theme_title">Appearance</string>
+    <string name="pref_theme_system">System</string>
+    <string name="pref_theme_dark">Dark</string>
+    <string name="pref_theme_light">Light</string>
+
+    <!-- Library Tabs -->
+    <string name="tab_history">History</string>
+    <string name="tab_watch_later">Watch Later</string>
+    <string name="tab_bookmarks">Bookmarks</string>
+    <string name="search_library_hint">Filter saved videos…</string>
+
+    <!-- Empty States -->
+    <string name="empty_history_title">No watch history yet</string>
+    <string name="empty_history_subtitle">Videos you watch are saved automatically on this device for quick replay.</string>
+    <string name="empty_watch_later_title">Watch Later is empty</string>
+    <string name="empty_watch_later_subtitle">Tap the save button while watching any video to queue it here.</string>
+    <string name="empty_bookmarks_title">No bookmarks yet</string>
+    <string name="empty_bookmarks_subtitle">Bookmark favorite videos to keep them handy offline without signing in.</string>
+
+    <!-- Item metadata -->
+    <string name="default_video_title">YouTube Video</string>
+    <string name="default_channel_name">Local entry</string>
+    <string name="cd_thumbnail">Video thumbnail</string>
+    <string name="cd_app_logo">TubeLite logo</string>
+    <string name="cd_shield_icon">Ad blocker status icon</string>
+    <string name="cd_offline_icon">No internet connection</string>
+    <string name="cd_quick_actions">Video actions</string>
+    <string name="cd_open_settings">Open settings</string>
+
+    <!-- Settings Sheet -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Customize playback, feed, privacy, and stability</string>
+    <string name="settings_section_general">General</string>
+    <string name="settings_section_playback">Video &amp; Playback</string>
+    <string name="settings_section_privacy">Privacy &amp; Ad-Free</string>
+    <string name="settings_section_data">Storage &amp; Maintenance</string>
+
+    <string name="pref_hide_shorts_title">Hide Shorts</string>
+    <string name="pref_hide_shorts_desc">Remove Shorts tab, shelves, and search results across the app</string>
+    <string name="pref_swipe_refresh_title">Pull to refresh</string>
+    <string name="pref_swipe_refresh_desc">Allow swiping down at the top of feeds to reload</string>
+    <string name="pref_keep_screen_on_title">Keep screen on while playing</string>
+    <string name="pref_keep_screen_on_desc">Prevent display timeout during active video playback</string>
+
+    <string name="pref_speed_title">Default playback speed</string>
+    <string name="pref_speed_dialog_title">Choose default speed</string>
+    <string name="pref_playback_in_feeds_title">Playback in feeds</string>
+    <string name="pref_playback_in_feeds_desc">Play videos automatically while browsing Home and Search</string>
+    <string name="pref_captions_title">Auto captions (CC)</string>
+    <string name="pref_captions_desc">Turn on subtitles automatically when available</string>
+    <string name="pref_loop_title">Loop video</string>
+    <string name="pref_loop_desc">Automatically replay the current video when it ends</string>
+    <string name="pref_clean_player_title">Clean player mode</string>
+    <string name="pref_clean_player_desc">Hide end-screen cards and distracting player overlays</string>
+    <string name="pref_region_title">Content region</string>
+    <string name="pref_region_dialog_title">Choose content region</string>
+
+    <string name="pref_pause_history_title">Pause watch history</string>
+    <string name="pref_pause_history_desc">Stop saving newly watched videos to this device</string>
+    <string name="pref_incognito_title">Incognito mode</string>
+    <string name="pref_incognito_desc">Pause history and block third-party cookies for this session</string>
+
+    <string name="pref_clear_cache_title">Clear web cache</string>
+    <string name="pref_clear_cache_desc">Free space and fix stale video or feed thumbnails</string>
+    <string name="pref_reset_settings_title">Reset app settings</string>
+    <string name="pref_reset_settings_desc">Restore playback and interface defaults without clearing Library</string>
+    <string name="pref_reset_confirm_title">Reset settings?</string>
+    <string name="pref_reset_confirm_body">All YouTube playback, feed, and privacy preferences will return to their defaults.</string>
+    <string name="pref_reset_confirm_action">Reset</string>
+    <string name="settings_about">TubeLite %1$s • Independent ad-free viewer</string>
+
+    <string name="msg_cache_cleared">Web cache cleared</string>
+    <string name="msg_settings_reset">Settings restored to defaults</string>
+    <string name="msg_region_updated">Region updated — reloading feed…</string>
+    <string name="msg_incognito_on">Incognito mode enabled</string>
+    <string name="msg_incognito_off">Incognito mode disabled</string>
+    <string name="msg_renderer_recovered">Video view refreshed after a memory reset</string>
+    <string name="msg_connection_restored">Connection restored — reloading…</string>
+    <string name="incognito_banner_text">Incognito mode active • History paused</string>
+    <string name="action_exit_incognito">Turn off</string>
+    <string name="download_dialog_title">Download via YouTube</string>
+    <string name="download_dialog_body">Direct downloading of YouTube videos isn\'t supported in third-party apps. Open this video in the official YouTube app to use YouTube\'s built-in Download button, or save it to Watch Later here.</string>
+    <string name="download_dialog_open_youtube">Open in YouTube</string>
+    <string name="download_dialog_watch_later">Save Watch Later</string>
+    <string name="msg_youtube_app_not_found">Official YouTube app isn\'t installed on this device</string>
+
+    <!-- Floating Mini-Player -->
+    <string name="cd_mini_player_expand">Expand video player</string>
+    <string name="cd_mini_player_play">Play video</string>
+    <string name="cd_mini_player_pause">Pause video</string>
+    <string name="cd_mini_player_close">Close mini-player</string>
+    <string name="cd_mini_player_mute">Mute floating video</string>
+    <string name="cd_mini_player_unmute">Unmute floating video</string>
+    <string name="cd_mini_player_resize">Resize floating window</string>
+    <string name="cd_mini_player_rewind_10">Rewind 10 seconds</string>
+    <string name="cd_mini_player_forward_10">Forward 10 seconds</string>
+    <string name="mini_player_playing">Playing in mini-player</string>
+    <string name="mini_player_paused">Paused</string>
+    <string name="msg_resumed_from">Resumed from %1$s</string>
+    <string name="action_start_over">Start over</string>
+    <string name="history_resume_label">Resume at %1$s</string>
+    <string name="tab_downloads">Downloads</string>
+    <string name="empty_downloads_title">No saved downloads yet</string>
+    <string name="empty_downloads_subtitle">Tap Download in the three-dots menu below any video to save it here for quick access in YouTube\'s offline Downloads.</string>
+    <string name="msg_saved_to_downloads">Saved to Library Downloads</string>
+    <string name="download_dialog_view_library">View Downloads</string>
+    <string name="download_dialog_body_queue">Saved to your Library Downloads tab. Direct MP4 extraction isn\'t supported in third-party apps—open this video in the official YouTube app to use YouTube\'s offline Download button.</string>
+    <string name="cd_floating_expand">Expand video</string>
+
+    <!-- Download Quality Picker -->
+    <string name="download_quality_title">Download video</string>
+    <string name="download_quality_subtitle">Choose resolution to save in Library → Downloads</string>
+    <string name="download_quality_1080p">Full HD (1080p)</string>
+    <string name="download_quality_1080p_desc">Sharpest detail • Higher storage</string>
+    <string name="download_quality_720p">High (720p)</string>
+    <string name="download_quality_720p_desc">Recommended • Crisp &amp; balanced</string>
+    <string name="download_quality_360p">Medium (360p)</string>
+    <string name="download_quality_360p_desc">Standard quality • Saves data</string>
+    <string name="download_quality_144p">Low (144p)</string>
+    <string name="download_quality_144p_desc">Smallest size • Data saver</string>
+    <string name="download_quality_action_primary">Save to Downloads (%1$s)</string>
+    <string name="download_quality_save_only">Open in YouTube</string>
+    <string name="download_quality_badge">Saved link • %1$s</string>
+    <string name="download_quality_disclaimer">Saved inside TubeLite\'s Library → Downloads with your chosen quality (no sign-in). Storage permission isn\'t the blocker—third-party apps aren\'t allowed to extract or store offline YouTube video files. Use Open in YouTube for offline playback.</string>
+    <string name="msg_saved_to_downloads_quality">Saved link to Downloads (%1$s)</string>
+    <string name="msg_signin_blocked_inapp">Kept inside TubeLite — no sign-in needed</string>
+    <string name="action_view">View</string>
+
+    <!-- Subscriptions (No Sign-In) -->
+    <string name="tab_subscriptions">Subscriptions</string>
+    <string name="empty_subscriptions_title">No subscriptions yet</string>
+    <string name="empty_subscriptions_subtitle">Tap Subscribe on any video or channel page to save it here without signing in.</string>
+    <string name="action_subscribed">Subscribed</string>
+    <string name="cd_channel_avatar">Channel avatar</string>
+    <string name="subscription_meta_time">Subscribed %1$s</string>
+    <string name="subscription_meta_local">Saved locally • No sign-in</string>
+    <string name="msg_subscribed_channel">Subscribed to %1$s</string>
+    <string name="msg_unsubscribed_channel">Unsubscribed from %1$s</string>
+    <string name="subs_all_button">All</string>
+    <string name="subs_manage_title">All subscriptions</string>
+    <string name="subs_manage_subtitle">%1$d channels saved on this device</string>
+    <string name="subs_chip_all">All</string>
+    <string name="subs_chip_videos">Videos</string>
+    <string name="subs_chip_shorts">Shorts</string>
+    <string name="subs_chip_shorts_badge">SHORTS</string>
+    <string name="subs_feed_empty_title">No recent videos loaded</string>
+    <string name="subs_feed_empty_subtitle">Pull down to refresh, or tap a channel avatar above to open it directly.</string>
+    <string name="subs_open_channel">Visit channel</string>
+    <string name="subs_filter_empty_title">No matching uploads</string>
+    <string name="subs_filter_empty_subtitle">Try switching filter chips or open this channel directly to browse all videos.</string>
+    <string name="subs_meta_pair">%1$s • %2$s</string>
+    <string name="subs_cd_all_channels">View all subscribed channels</string>
+    <string name="subs_cd_close_sheet">Close</string>
+
+    <!-- Header & Search Window -->
+    <string name="search_hint">Search TubeLite</string>
+    <string name="search_empty_title">No search history yet</string>
+    <string name="search_empty_subtitle">Search for videos, channels, or topics. Your recent searches stay on this device.</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_open_search">Search</string>
+    <string name="cd_remove_search_history">Remove search history item</string>
+    <string name="cd_insert_suggestion">Insert suggestion into search</string>
+    <string name="pref_erase_search_history_title">Erase search history</string>
+    <string name="pref_erase_search_history_desc">Remove all saved search queries from this device</string>
+    <string name="pref_erase_search_confirm_title">Erase search history?</string>
+    <string name="pref_erase_search_confirm_body">All saved search suggestions will be permanently removed from this device.</string>
+    <string name="pref_erase_search_confirm_action">Erase</string>
+    <string name="msg_search_history_erased">Search history erased</string>
+    <string name="msg_search_item_removed">Removed from search history</string>
+
+    <!-- Landscape Video Zoom -->
+    <string name="cd_zoom_in">Zoom in video</string>
+    <string name="cd_zoom_out">Zoom out video</string>
+    <string name="cd_zoom_toggle_fill">Toggle zoom to fill screen</string>
+    <string name="zoom_label_original">1.0×</string>
+    <string name="zoom_label_fill">Fill</string>
+    <string name="zoom_label_factor">%1$.1f×</string>
+    <string name="zoom_badge_original">Original • 1.0×</string>
+    <string name="zoom_badge_fill">Zoomed to fill • %1$.2f×</string>
+    <string name="zoom_badge_scale">Zoom %1$.2f×</string>
+</resources>
