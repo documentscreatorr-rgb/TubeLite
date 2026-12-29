@@ -119,28 +119,65 @@ class MiniPlayerController(
             seekBy(10)
         }
         binding.btnMiniPlayPause.setOnClickListener {
-            if (!isActive || !isWebViewAlive) return@setOnClickListener
-            runCatching {
-                binding.miniPlayerWebView.evaluateJavascript(
-                    adBlockEngine.buildMiniTogglePlayScript()
-                ) { result ->
-                    val nowPlaying = result == "true"
-                    userPaused = !nowPlaying
-                    updatePlayPauseUi(nowPlaying)
-                    if (nowPlaying) {
-                        scheduleAutoHideControls()
-                    } else {
-                        mainHandler.removeCallbacks(autoHideControlsRunnable)
-                        isBuffering = false
-                        updateBufferingUi()
-                        saveCurrentProgress(force = true)
-                    }
-                    onStateChanged(isActive, isPlaying)
-                }
+            togglePlayPauseInternal()
+        }
+
+        binding.miniVideoContainer.addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val w = right - left
+            val h = bottom - top
+            if (w > 0 && h > 0 && (w != oldRight - oldLeft || h != oldBottom - oldTop)) {
+                updateWebViewScale(w, h)
             }
         }
 
         setupDragAndTapGestures()
+    }
+
+    fun prewarm() {
+        if (!activity.isFinishing && !activity.isDestroyed) {
+            ensureWebViewConfigured()
+        }
+    }
+
+    fun notifyEnteringPip() {
+        if (!isActive || !isWebViewAlive || userPaused) return
+        binding.miniPlayerWebView.onResume()
+        runCatching {
+            binding.miniPlayerWebView.evaluateJavascript(
+                adBlockEngine.buildMiniSetPipModeScript(true),
+                null
+            )
+        }
+    }
+
+    fun seekByFromSystemPip(deltaSec: Int) {
+        seekBy(deltaSec)
+    }
+
+    fun togglePlayPauseFromSystemPip() {
+        togglePlayPauseInternal()
+    }
+
+    private fun togglePlayPauseInternal() {
+        if (!isActive || !isWebViewAlive) return
+        runCatching {
+            binding.miniPlayerWebView.evaluateJavascript(
+                adBlockEngine.buildMiniTogglePlayScript()
+            ) { result ->
+                val nowPlaying = result == "true"
+                userPaused = !nowPlaying
+                updatePlayPauseUi(nowPlaying)
+                if (nowPlaying) {
+                    if (!isInSystemPip) scheduleAutoHideControls()
+                } else {
+                    mainHandler.removeCallbacks(autoHideControlsRunnable)
+                    isBuffering = false
+                    updateBufferingUi()
+                    saveCurrentProgress(force = true)
+                }
+                onStateChanged(isActive, isPlaying)
+            }
+        }
     }
 
     private fun seekBy(deltaSec: Int) {
@@ -149,6 +186,10 @@ class MiniPlayerController(
             if (durationSec > 0) target.coerceAtMost(durationSec) else target
         }
         currentTimeSec = nextSec
+        if (durationSec > 0) {
+            val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
+            binding.miniPlayerProgress.progress = permille
+        }
         updateTimeUi()
         runCatching {
             binding.miniPlayerWebView.evaluateJavascript(
@@ -156,7 +197,7 @@ class MiniPlayerController(
                 null
             )
         }
-        if (isPlaying) scheduleAutoHideControls()
+        if (isPlaying && !isInSystemPip) scheduleAutoHideControls()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -229,7 +270,7 @@ class MiniPlayerController(
                 if (!isActive || !isWebViewAlive) return
                 val currentUrl = view?.url
                 if (currentUrl.isNullOrBlank() || currentUrl == "about:blank") return
-                if (newProgress >= 60 && !hasInjectedMiniLoad) {
+                if (newProgress >= 15 && !hasInjectedMiniLoad) {
                     hasInjectedMiniLoad = true
                     injectMiniScript()
                 }
@@ -552,6 +593,7 @@ class MiniPlayerController(
         val card = binding.miniPlayerCard
         if (enabled) {
             isHiddenByChrome = false
+            controlsVisible = false
             card.isVisible = true
             card.translationX = 0f
             card.translationY = 0f
@@ -574,18 +616,19 @@ class MiniPlayerController(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            binding.miniPlayerWebView.layoutParams = binding.miniPlayerWebView.layoutParams.apply {
-                width = ViewGroup.LayoutParams.MATCH_PARENT
-                height = ViewGroup.LayoutParams.MATCH_PARENT
+            // Keep miniPlayerWebView fixed at 320x180dp and scale cleanly on layout so Chromium never reflows or pauses!
+            ensureWebViewBaseDimensions()
+            if (binding.miniVideoContainer.width > 0 && binding.miniVideoContainer.height > 0) {
+                updateWebViewScale(binding.miniVideoContainer.width, binding.miniVideoContainer.height)
             }
-            binding.miniPlayerWebView.scaleX = 1f
-            binding.miniPlayerWebView.scaleY = 1f
             binding.miniPlayerWebView.alpha = 1f
-            binding.ivMiniThumbnail.isVisible = false
-            binding.miniBufferingSpinner.isVisible = false
+            if (!isBuffering) {
+                binding.ivMiniThumbnail.isVisible = false
+            }
             binding.miniControlsOverlay.isVisible = false
             binding.miniTouchOverlay.isVisible = false
-            binding.miniPlayerProgress.isVisible = false
+            binding.miniPlayerProgress.isVisible = true
+            updateBufferingUi()
             if (isWebViewAlive) {
                 binding.miniPlayerWebView.onResume()
                 runCatching {
@@ -606,7 +649,30 @@ class MiniPlayerController(
             }
             applyFloatingCardLayout()
             card.isVisible = isActive && !isHiddenByChrome
+            updateBufferingUi()
         }
+    }
+
+    private fun ensureWebViewBaseDimensions() {
+        val wPx = dp(320)
+        val hPx = dp(180)
+        val wLp = binding.miniPlayerWebView.layoutParams
+        if (wLp.width != wPx || wLp.height != hPx) {
+            wLp.width = wPx
+            wLp.height = hPx
+            binding.miniPlayerWebView.layoutParams = wLp
+        }
+        binding.miniPlayerWebView.pivotX = 0f
+        binding.miniPlayerWebView.pivotY = 0f
+    }
+
+    private fun updateWebViewScale(containerWidthPx: Int, containerHeightPx: Int) {
+        val baseW = dp(320).toFloat().coerceAtLeast(1f)
+        val baseH = dp(180).toFloat().coerceAtLeast(1f)
+        binding.miniPlayerWebView.pivotX = 0f
+        binding.miniPlayerWebView.pivotY = 0f
+        binding.miniPlayerWebView.scaleX = containerWidthPx / baseW
+        binding.miniPlayerWebView.scaleY = containerHeightPx / baseH
     }
 
     private fun applyFloatingCardLayout() {
@@ -619,7 +685,6 @@ class MiniPlayerController(
             dp(desiredDp)
         }
         val targetHeightPx = (targetWidthPx * 9f / 16f).toInt().coerceAtLeast(dp(110))
-        val scale = targetWidthPx / dp(320).toFloat().coerceAtLeast(1f)
 
         card.radius = 14f * density
         card.strokeWidth = dp(1)
@@ -640,14 +705,8 @@ class MiniPlayerController(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        binding.miniPlayerWebView.layoutParams = binding.miniPlayerWebView.layoutParams.apply {
-            width = dp(320)
-            height = dp(180)
-        }
-        binding.miniPlayerWebView.pivotX = 0f
-        binding.miniPlayerWebView.pivotY = 0f
-        binding.miniPlayerWebView.scaleX = scale
-        binding.miniPlayerWebView.scaleY = scale
+        ensureWebViewBaseDimensions()
+        updateWebViewScale(targetWidthPx, targetHeightPx)
         binding.miniPlayerWebView.alpha = 1f
         binding.miniTouchOverlay.isVisible = true
         binding.miniPlayerProgress.isVisible = true
@@ -700,16 +759,18 @@ class MiniPlayerController(
 
     fun onPause(keepAliveForPip: Boolean) {
         if (isActive) saveCurrentProgress(force = true)
-        val protectForPip = keepAliveForPip ||
+        val protectForPip = keepAliveForPip || isInSystemPip ||
             (isActive && !userPaused && repository.appSettings.value.autoPipEnabled)
-        if (isWebViewAlive && !protectForPip) {
+        if (protectForPip) {
+            notifyEnteringPip()
+        } else if (isWebViewAlive) {
             binding.miniPlayerWebView.onPause()
         }
     }
 
     fun forcePause() {
         if (isActive) saveCurrentProgress(force = true)
-        if (isWebViewAlive) {
+        if (isWebViewAlive && !isInSystemPip) {
             binding.miniPlayerWebView.onPause()
         }
     }
@@ -717,6 +778,14 @@ class MiniPlayerController(
     fun onResume() {
         if (isWebViewAlive && isActive) {
             binding.miniPlayerWebView.onResume()
+            if (!userPaused) {
+                runCatching {
+                    binding.miniPlayerWebView.evaluateJavascript(
+                        adBlockEngine.buildMiniSetPipModeScript(isInSystemPip),
+                        null
+                    )
+                }
+            }
         }
     }
 
@@ -774,7 +843,7 @@ class MiniPlayerController(
 
     private fun updateBufferingUi() {
         binding.miniBufferingSpinner.isVisible =
-            isActive && isBuffering && !controlsVisible && !isInSystemPip
+            isActive && isBuffering && !controlsVisible
     }
 
     private fun updateTimeUi() {

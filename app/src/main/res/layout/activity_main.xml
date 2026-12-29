@@ -247,6 +247,23 @@
         app:layout_constraintBottom_toTopOf="@id/navDivider"
         app:layout_constraintEnd_toEndOf="parent" />
 
+    <!-- Slim live YouTube-red progress bar for Watch-mode System PiP (matches Mini-Player) -->
+    <ProgressBar
+        android:id="@+id/pipWatchProgress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="0dp"
+        android:layout_height="3dp"
+        android:elevation="26dp"
+        android:indeterminate="false"
+        android:max="1000"
+        android:progress="0"
+        android:progressBackgroundTint="#55FFFFFF"
+        android:progressTint="@color/yt_red"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
     <!-- Subtle top divider above BottomNavigationView -->
     <View
         android:id="@+id/navDivider"

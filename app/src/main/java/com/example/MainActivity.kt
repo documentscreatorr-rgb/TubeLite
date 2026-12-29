@@ -1,12 +1,17 @@
 package com.example
 
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -125,6 +130,45 @@ class MainActivity :
 
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var isPipReceiverRegistered = false
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_PIP_CONTROL) return
+            val controlType = intent.getIntExtra(EXTRA_PIP_CONTROL_TYPE, -1)
+            val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
+            when (controlType) {
+                PIP_CONTROL_REWIND -> {
+                    if (miniActive) {
+                        miniPlayerController.seekByFromSystemPip(-10)
+                    } else {
+                        safeEvalJs(adBlockEngine.buildMainSeekByScript(-10))
+                    }
+                }
+                PIP_CONTROL_PLAY_PAUSE -> {
+                    if (miniActive) {
+                        miniPlayerController.togglePlayPauseFromSystemPip()
+                    } else {
+                        safeEvalJs(adBlockEngine.buildMainTogglePlayScript()) { res ->
+                            val nowPlaying = res == "true"
+                            if (isVideoPlaying != nowPlaying) {
+                                isVideoPlaying = nowPlaying
+                                updateKeepScreenOnFlag()
+                            }
+                            updateSystemPipParams()
+                        }
+                    }
+                }
+                PIP_CONTROL_FORWARD -> {
+                    if (miniActive) {
+                        miniPlayerController.seekByFromSystemPip(10)
+                    } else {
+                        safeEvalJs(adBlockEngine.buildMainSeekByScript(10))
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -155,6 +199,13 @@ class MainActivity :
         setupOfflineOverlay()
         setupBackNavigation()
         registerNetworkMonitor()
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            IntentFilter(ACTION_PIP_CONTROL),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        isPipReceiverRegistered = true
 
         mainHandler.postDelayed(splashFallbackRunnable, 2000L)
 
@@ -504,10 +555,10 @@ class MainActivity :
                 }
                 binding.pageProgressBar.isVisible = newProgress in 1..99
                 binding.pageProgressBar.setProgressCompat(newProgress, true)
-                if (newProgress >= 45) {
+                if (newProgress >= 35) {
                     dismissSplash()
                 }
-                if (newProgress >= 60 && !hasInjectedCurrentLoad) {
+                if (newProgress >= 20 && !hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
                     injectAdBlockAndCleanup()
                 }
@@ -1314,6 +1365,11 @@ class MainActivity :
             .withEndAction {
                 if (!isFinishing && !isDestroyed) {
                     binding.splashOverlay.root.isVisible = false
+                    mainHandler.postDelayed({
+                        if (!isFinishing && !isDestroyed && ::miniPlayerController.isInitialized) {
+                            miniPlayerController.prewarm()
+                        }
+                    }, 300L)
                 }
             }
             .start()
@@ -1458,8 +1514,15 @@ class MainActivity :
 
     override fun onPause() {
         super.onPause()
+        val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
         val keepAliveForPip = isInPipModeSafe() || enteringPipMode || shouldAutoEnterSystemPip()
-        if (isWebViewAlive && !keepAliveForPip) {
+        if (keepAliveForPip) {
+            if (miniActive) {
+                miniPlayerController.notifyEnteringPip()
+            } else if (isWebViewAlive) {
+                safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
+            }
+        } else if (isWebViewAlive) {
             binding.webView.onPause()
         }
         if (::miniPlayerController.isInitialized) {
@@ -1482,7 +1545,7 @@ class MainActivity :
 
     override fun onStop() {
         super.onStop()
-        if (!isInPipModeSafe()) {
+        if (!isInPipModeSafe() && !enteringPipMode) {
             if (isWebViewAlive) {
                 binding.webView.onPause()
             }
@@ -1503,10 +1566,57 @@ class MainActivity :
             )
     }
 
+    private fun createPipRemoteAction(
+        iconRes: Int,
+        labelRes: Int,
+        controlType: Int,
+        requestCode: Int
+    ): RemoteAction {
+        val intent = Intent(ACTION_PIP_CONTROL)
+            .setPackage(packageName)
+            .putExtra(EXTRA_PIP_CONTROL_TYPE, controlType)
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val label = getString(labelRes)
+        return RemoteAction(
+            Icon.createWithResource(this, iconRes),
+            label,
+            label,
+            pendingIntent
+        )
+    }
+
     private fun buildSystemPipParams(): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
+        val activePlaying = if (miniActive) miniPlayerController.isPlaying else isVideoPlaying
+        val actions = listOf(
+            createPipRemoteAction(
+                iconRes = R.drawable.ic_replay_10,
+                labelRes = R.string.cd_mini_player_rewind_10,
+                controlType = PIP_CONTROL_REWIND,
+                requestCode = 101
+            ),
+            createPipRemoteAction(
+                iconRes = if (activePlaying) R.drawable.ic_pause else R.drawable.ic_play_arrow,
+                labelRes = if (activePlaying) R.string.cd_mini_player_pause else R.string.cd_mini_player_play,
+                controlType = PIP_CONTROL_PLAY_PAUSE,
+                requestCode = 102
+            ),
+            createPipRemoteAction(
+                iconRes = R.drawable.ic_forward_10,
+                labelRes = R.string.cd_mini_player_forward_10,
+                controlType = PIP_CONTROL_FORWARD,
+                requestCode = 103
+            )
+        )
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
+            .setActions(actions)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(shouldAutoEnterSystemPip())
             builder.setSeamlessResizeEnabled(true)
@@ -1525,6 +1635,12 @@ class MainActivity :
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (shouldAutoEnterSystemPip()) {
+            val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
+            if (miniActive) {
+                miniPlayerController.notifyEnteringPip()
+            } else {
+                safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
+            }
             enterPipModeIfSupported()
         }
     }
@@ -1532,7 +1648,10 @@ class MainActivity :
     private fun enterPipModeIfSupported() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             enteringPipMode = true
-            val params = buildSystemPipParams() ?: return
+            val params = buildSystemPipParams() ?: run {
+                enteringPipMode = false
+                return
+            }
             val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
             if (!entered) {
                 enteringPipMode = false
@@ -1558,6 +1677,7 @@ class MainActivity :
         binding.incognitoBanner.isVisible =
             !hideChrome && repository.appSettings.value.incognitoModeEnabled
         binding.pageProgressBar.isVisible = false
+        binding.pipWatchProgress.isVisible = isInPictureInPictureMode && !miniActive
 
         if (isInPictureInPictureMode) {
             closeSearchOverlay()
@@ -1576,6 +1696,7 @@ class MainActivity :
                 }
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
             }
+            updateSystemPipParams()
         } else {
             safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
             if (miniActive) {
@@ -1588,6 +1709,7 @@ class MainActivity :
             binding.offlineOverlay.root.isVisible = !showingOverlay && hasMainFrameError
             updateLandscapeWatchState()
             updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
+            updateSystemPipParams()
         }
         ViewCompat.requestApplyInsets(binding.rootContainer)
     }
@@ -1693,6 +1815,10 @@ class MainActivity :
     }
 
     override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
+        if (durationSec > 0) {
+            val permille = ((positionSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
+            binding.pipWatchProgress.progress = permille
+        }
         lifecycleScope.launch {
             repository.savePlaybackProgress(url, positionSec, durationSec)
         }
@@ -1952,6 +2078,10 @@ class MainActivity :
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(splashFallbackRunnable)
+        if (isPipReceiverRegistered) {
+            isPipReceiverRegistered = false
+            runCatching { unregisterReceiver(pipActionReceiver) }
+        }
         networkCallback?.let { cb ->
             runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
         }
@@ -1976,6 +2106,11 @@ class MainActivity :
     }
 
     companion object {
+        private const val ACTION_PIP_CONTROL = "com.example.tubelite.ACTION_PIP_CONTROL"
+        private const val EXTRA_PIP_CONTROL_TYPE = "extra_pip_control_type"
+        private const val PIP_CONTROL_REWIND = 1
+        private const val PIP_CONTROL_PLAY_PAUSE = 2
+        private const val PIP_CONTROL_FORWARD = 3
         private const val MOBILE_CHROME_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
