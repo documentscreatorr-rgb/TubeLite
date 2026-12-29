@@ -4,6 +4,7 @@
     android:id="@+id/zoomHudRoot"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
+    android:elevation="28dp"
     android:gravity="center_horizontal"
     android:orientation="vertical"
     android:visibility="gone">

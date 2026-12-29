@@ -376,7 +376,8 @@ class MainActivity :
                     webView,
                     adBlockEngine.buildDocumentStartAdBlockScript(
                         initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
-                        isWatchContainer = false
+                        isWatchContainer = false,
+                        initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
                     ),
                     YOUTUBE_ORIGIN_RULES
                 )
@@ -476,7 +477,8 @@ class MainActivity :
                     safeEvalJs(
                         adBlockEngine.buildDocumentStartAdBlockScript(
                             initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
-                            isWatchContainer = false
+                            isWatchContainer = false,
+                            initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
                         )
                     )
                 }
@@ -569,7 +571,7 @@ class MainActivity :
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 super.onProgressChanged(view, newProgress)
-                if (isLibraryVisible || isSubscriptionsVisible || isFullscreen) {
+                if (isLibraryVisible || isSubscriptionsVisible || isFullscreen || isWatchExpanded()) {
                     binding.pageProgressBar.isVisible = false
                     return
                 }
@@ -649,14 +651,14 @@ class MainActivity :
         landscapeZoomController = LandscapeZoomController(
             binding = binding.landscapeZoomHud,
             onApplyZoomToWeb = { scale, panNormX, panNormY, animated ->
-                if (isWatchActive() && !isFullscreen) {
+                if (isWatchActive()) {
                     watchMiniPlayerController.applyZoomToWeb(scale, panNormX, panNormY, animated)
                 } else {
                     safeEvalJs(adBlockEngine.buildSetVideoZoomScript(scale, panNormX, panNormY, animated))
                 }
             },
             onQueryFillScale = { callback ->
-                if (isWatchActive() && !isFullscreen) {
+                if (isWatchActive()) {
                     watchMiniPlayerController.queryZoomFillScale(callback)
                 } else {
                     safeEvalJs(adBlockEngine.buildQueryZoomFillScaleScript()) { raw ->
@@ -693,6 +695,7 @@ class MainActivity :
             }
 
             override fun onBrightnessGestureStart() {
+                landscapeGestureController.setPortraitPosition(false)
                 landscapeGestureController.beginBrightnessGesture()
             }
 
@@ -701,6 +704,7 @@ class MainActivity :
             }
 
             override fun onVolumeGestureStart() {
+                landscapeGestureController.setPortraitPosition(false)
                 landscapeGestureController.beginVolumeGesture()
             }
 
@@ -710,6 +714,42 @@ class MainActivity :
 
             override fun onMediaGestureEnd() {
                 landscapeGestureController.onGestureEnd()
+            }
+
+            override fun onSeekGestureStart() {
+                landscapeGestureController.setPortraitPosition(!isLandscapeWatch && !isFullscreen)
+                if (isWatchActive()) {
+                    landscapeGestureController.beginSeekGesture(
+                        watchMiniPlayerController.getCurrentTimeSec(),
+                        watchMiniPlayerController.getDurationSec()
+                    )
+                    watchMiniPlayerController.queryLiveVideoTimes { cur, dur ->
+                        landscapeGestureController.updateSeekAnchor(cur, dur)
+                    }
+                } else {
+                    landscapeGestureController.beginSeekGesture(0, 0)
+                    safeEvalJs(adBlockEngine.buildGetVideoTimeStateScript()) { raw ->
+                        val parts = raw?.trim()?.trim('"')?.split("|")
+                        val cur = parts?.getOrNull(0)?.toIntOrNull() ?: 0
+                        val dur = parts?.getOrNull(1)?.toIntOrNull() ?: 0
+                        landscapeGestureController.updateSeekAnchor(cur, dur)
+                    }
+                }
+            }
+
+            override fun onSeekGestureDelta(totalDxNorm: Float) {
+                landscapeGestureController.adjustSeekBy(totalDxNorm)
+            }
+
+            override fun onSeekGestureEnd(commit: Boolean) {
+                val targetSec = landscapeGestureController.finishSeekGesture(commit)
+                if (targetSec != null) {
+                    if (isWatchActive()) {
+                        watchMiniPlayerController.seekToAbsolute(targetSec)
+                    } else {
+                        safeEvalJs(adBlockEngine.buildSeekAbsoluteScript(targetSec))
+                    }
+                }
             }
 
             override fun onPortraitMinimizeStart() {
@@ -1109,7 +1149,7 @@ class MainActivity :
     }
 
     private fun applyAppSettingsToUi(settings: AppSettings) {
-        val immersive = isFullscreen || isLandscapeWatch || isInPipModeSafe()
+        val immersive = isFullscreen || isLandscapeWatch || isWatchExpanded() || isInPipModeSafe()
         binding.incognitoBanner.isVisible =
             settings.incognitoModeEnabled && !immersive
         binding.swipeRefreshLayout.isEnabled =
@@ -1148,7 +1188,7 @@ class MainActivity :
 
     private fun updateTopHeaderForUrl(url: String?) {
         if (!::binding.isInitialized) return
-        if (isLibraryVisible || isSubscriptionsVisible || isFullscreen || isLandscapeWatch || isInPipModeSafe()) {
+        if (isLibraryVisible || isSubscriptionsVisible || isFullscreen || isLandscapeWatch || isWatchExpanded() || isInPipModeSafe()) {
             binding.topHeaderBar.isVisible = false
             return
         }
@@ -1377,6 +1417,11 @@ class MainActivity :
         updateKeepScreenOnFlag()
         ViewCompat.requestApplyInsets(binding.rootContainer)
         syncZoomControllerAvailability(showHudImmediately = true)
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed && isFullscreen && ::landscapeZoomController.isInitialized) {
+                landscapeZoomController.refreshFillScale()
+            }
+        }, 240L)
     }
 
     private fun exitFullscreenMode() {
@@ -1396,7 +1441,7 @@ class MainActivity :
             binding.bottomNavigation.isVisible = !isInPipModeSafe()
             binding.navDivider.isVisible = !isInPipModeSafe()
             binding.incognitoBanner.isVisible =
-                repository.appSettings.value.incognitoModeEnabled && !isInPipModeSafe()
+                repository.appSettings.value.incognitoModeEnabled && !isInPipModeSafe() && !isWatchExpanded()
             binding.swipeRefreshLayout.isEnabled =
                 repository.appSettings.value.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible && !isWatchExpanded()
             val controller = WindowCompat.getInsetsController(window, binding.rootContainer)
@@ -1420,8 +1465,12 @@ class MainActivity :
             suppressLandscapeWatchUntilMs = 0L
         }
         updateLandscapeWatchState(newConfig.orientation)
-        if (isFullscreen && ::landscapeZoomController.isInitialized) {
-            landscapeZoomController.refreshFillScale()
+        if (::landscapeZoomController.isInitialized && (isFullscreen || isLandscapeWatch)) {
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && ::landscapeZoomController.isInitialized && landscapeZoomController.isActive) {
+                    landscapeZoomController.refreshFillScale()
+                }
+            }, 220L)
         }
     }
 
@@ -1452,7 +1501,8 @@ class MainActivity :
             } else if (!isFullscreen && !isInPipModeSafe()) {
                 binding.bottomNavigation.isVisible = true
                 binding.navDivider.isVisible = true
-                binding.incognitoBanner.isVisible = repository.appSettings.value.incognitoModeEnabled
+                binding.incognitoBanner.isVisible =
+                    repository.appSettings.value.incognitoModeEnabled && !isWatchExpanded()
                 binding.swipeRefreshLayout.isEnabled =
                     repository.appSettings.value.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible && !isWatchExpanded()
                 updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
@@ -1476,12 +1526,15 @@ class MainActivity :
         val allowFullscreenZoom = isFullscreen && !inPip
         val allowWatchZoom = isLandscapeWatch && !isFullscreen && !inPip && isWatchExpanded()
         val allowPortraitMinimize = isWatchExpanded() && !isLandscapeWatch && !isFullscreen && !inPip
+        val allowSeek = allowFullscreenZoom || allowWatchZoom || allowPortraitMinimize
         binding.fullscreenContainer.zoomEnabled = allowFullscreenZoom
         binding.fullscreenContainer.landscapeGesturesEnabled = allowFullscreenZoom
+        binding.fullscreenContainer.seekGestureEnabled = allowFullscreenZoom
         if (::watchMiniPlayerController.isInitialized) {
             watchMiniPlayerController.zoomContainer.zoomEnabled = allowWatchZoom
             watchMiniPlayerController.zoomContainer.landscapeGesturesEnabled = allowWatchZoom
             watchMiniPlayerController.zoomContainer.portraitMinimizeEnabled = allowPortraitMinimize
+            watchMiniPlayerController.zoomContainer.seekGestureEnabled = allowSeek && !allowFullscreenZoom
         }
 
         if (allowFullscreenZoom || allowWatchZoom) {
@@ -1923,9 +1976,10 @@ class MainActivity :
     override fun onWatchStateChanged(state: WatchPlayerState, videoUrl: String, isPlaying: Boolean) {
         safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(state != WatchPlayerState.HIDDEN))
         updateLandscapeWatchState()
+        updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
+        applyAppSettingsToUi(repository.appSettings.value)
         updateKeepScreenOnFlag()
         updateSystemPipParams()
-        syncZoomControllerAvailability()
     }
 
     override fun onWatchOpenBrowseUrl(url: String) {

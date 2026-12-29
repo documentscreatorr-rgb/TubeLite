@@ -1,10 +1,23 @@
 package com.example
 
+import android.app.Activity
 import android.content.Context
+import android.os.SystemClock
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import androidx.core.view.isVisible
 import androidx.test.core.app.ApplicationProvider
+import com.example.databinding.LayoutLandscapeGestureHudBinding
+import com.example.ui.player.LandscapeGestureController
+import com.example.ui.player.ZoomableFrameLayout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -12,10 +25,103 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
-  @Test
-  fun `read string from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertTrue("Expected non-blank app_name", appName.isNotBlank())
-  }
+    @Test
+    fun `read string from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertTrue("Expected non-blank app_name", appName.isNotBlank())
+    }
+
+    @Test
+    fun `zoomable layout intercepts brightness volume and horizontal seek even if child disallows intercept`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = true
+            landscapeGesturesEnabled = true
+            seekGestureEnabled = true
+        }
+        val child = FrameLayout(activity)
+        container.addView(child, FrameLayout.LayoutParams(1000, 500))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1000, 500)
+
+        var brightnessStarts = 0
+        var volumeStarts = 0
+        var seekStarts = 0
+        var lastSeekDx = 0f
+        var seekCommitted = false
+
+        container.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() = Unit
+            override fun onPinchScale(scaleFactor: Float) = Unit
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) = Unit
+            override fun onGestureEnd() = Unit
+            override fun onBrightnessGestureStart() { brightnessStarts++ }
+            override fun onVolumeGestureStart() { volumeStarts++ }
+            override fun onSeekGestureStart() { seekStarts++ }
+            override fun onSeekGestureDelta(totalDxNorm: Float) { lastSeekDx = totalDxNorm }
+            override fun onSeekGestureEnd(commit: Boolean) { seekCommitted = commit }
+        }
+
+        // Simulate child WebView calling requestDisallowInterceptTouchEvent(true)
+        child.parent.requestDisallowInterceptTouchEvent(true)
+
+        val t = SystemClock.uptimeMillis()
+        // 1. Horizontal seek swipe across center
+        val downSeek = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 300f, 250f, 0)
+        container.onInterceptTouchEvent(downSeek)
+        val moveSeek = MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_MOVE, 500f, 252f, 0)
+        assertTrue(container.onInterceptTouchEvent(moveSeek))
+        container.onTouchEvent(moveSeek)
+        val upSeek = MotionEvent.obtain(t, t + 80, MotionEvent.ACTION_UP, 500f, 252f, 0)
+        container.onTouchEvent(upSeek)
+
+        assertEquals(1, seekStarts)
+        assertTrue(lastSeekDx > 0.15f)
+        assertTrue(seekCommitted)
+
+        // 2. Left-side vertical swipe -> Brightness
+        val downBright = MotionEvent.obtain(t + 200, t + 200, MotionEvent.ACTION_DOWN, 120f, 280f, 0)
+        container.onInterceptTouchEvent(downBright)
+        val moveBright = MotionEvent.obtain(t + 200, t + 240, MotionEvent.ACTION_MOVE, 122f, 160f, 0)
+        assertTrue(container.onInterceptTouchEvent(moveBright))
+        assertEquals(1, brightnessStarts)
+
+        // 3. Right-side vertical swipe -> Volume
+        val downVol = MotionEvent.obtain(t + 400, t + 400, MotionEvent.ACTION_DOWN, 880f, 280f, 0)
+        container.onInterceptTouchEvent(downVol)
+        val moveVol = MotionEvent.obtain(t + 400, t + 440, MotionEvent.ACTION_MOVE, 880f, 160f, 0)
+        assertTrue(container.onInterceptTouchEvent(moveVol))
+        assertEquals(1, volumeStarts)
+    }
+
+    @Test
+    fun `landscape gesture controller updates brightness volume boost and horizontal seek HUD`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val binding = LayoutLandscapeGestureHudBinding.inflate(LayoutInflater.from(activity))
+        val controller = LandscapeGestureController(activity, activity.window, binding)
+
+        controller.beginBrightnessGesture()
+        controller.adjustBrightnessBy(0.30f)
+        assertTrue(binding.gestureHudRoot.isVisible)
+        assertTrue(binding.tvGestureValue.text.toString().endsWith("%"))
+
+        controller.beginVolumeGesture()
+        controller.adjustVolumeBy(1.5f)
+        assertTrue(binding.tvGestureSubBadge.isVisible)
+        assertTrue(binding.tvGestureValue.text.toString().endsWith("%"))
+
+        controller.beginSeekGesture(currentSec = 60, durationSec = 300)
+        val target = controller.adjustSeekBy(totalDxNorm = 0.25f)
+        assertTrue(target > 60)
+        assertTrue(binding.tvGestureValue.text.toString().startsWith("+"))
+        assertTrue(binding.tvGestureSubBadge.text.toString().contains("/"))
+
+        val committed = controller.finishSeekGesture(commit = true)
+        assertEquals(target, committed)
+        assertFalse(binding.gestureProgressBar.isIndeterminate)
+    }
 }

@@ -237,11 +237,19 @@
     <string name="zoom_badge_fill">Zoomed to fill • %1$.2f×</string>
     <string name="zoom_badge_scale">Zoom %1$.2f×</string>
 
-    <!-- Landscape Brightness & Volume Gestures -->
+    <!-- Landscape Brightness, Volume & Seek Gestures -->
     <string name="cd_gesture_brightness">Screen brightness</string>
     <string name="cd_gesture_volume">Media volume</string>
+    <string name="cd_gesture_seek">Video seek position</string>
     <string name="gesture_label_brightness">Brightness</string>
     <string name="gesture_label_volume">Volume</string>
-    <string name="gesture_label_volume_boost">Boost</string>
+    <string name="gesture_label_volume_boost">Volume Boost</string>
+    <string name="gesture_label_seek_forward">Forward</string>
+    <string name="gesture_label_seek_rewind">Rewind</string>
     <string name="gesture_percent_value">%1$d%%</string>
+    <string name="gesture_seek_delta_plus">+%1$ds</string>
+    <string name="gesture_seek_delta_minus">-%1$ds</string>
+    <string name="gesture_badge_boost">MAX 200%</string>
+    <string name="gesture_badge_muted">MUTED</string>
+    <string name="gesture_seek_time_pair">%1$s / %2$s</string>
 </resources>

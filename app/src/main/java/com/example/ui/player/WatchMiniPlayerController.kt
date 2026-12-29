@@ -730,6 +730,41 @@ class WatchMiniPlayerController(
         if (isPlaying && state == WatchPlayerState.MINI) scheduleAutoHideControls()
     }
 
+    fun getCurrentTimeSec(): Int = currentTimeSec
+
+    fun getDurationSec(): Int = durationSec
+
+    fun queryLiveVideoTimes(callback: (Int, Int) -> Unit) {
+        if (!isActive || !isWebViewAlive) {
+            callback(currentTimeSec, durationSec)
+            return
+        }
+        safeEvalJs(adBlockEngine.buildGetVideoTimeStateScript()) { raw ->
+            val parts = raw?.trim()?.trim('"')?.split("|")
+            val cur = parts?.getOrNull(0)?.toIntOrNull() ?: currentTimeSec
+            val dur = parts?.getOrNull(1)?.toIntOrNull() ?: durationSec
+            if (dur > 0) durationSec = dur
+            currentTimeSec = cur.coerceAtLeast(0)
+            callback(currentTimeSec, durationSec)
+        }
+    }
+
+    fun seekToAbsolute(targetSec: Int) {
+        if (!isActive || !isWebViewAlive) return
+        val clamped = targetSec.coerceAtLeast(0).let { t ->
+            if (durationSec > 1) t.coerceAtMost(durationSec - 1) else t
+        }
+        currentTimeSec = clamped
+        if (durationSec > 0) {
+            val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
+            binding.miniPlayerProgress.progress = permille
+            host.onWatchProgressBarChanged(permille)
+        }
+        updateTimeUi()
+        safeEvalJs(adBlockEngine.buildSeekAbsoluteScript(clamped))
+        if (isPlaying && state == WatchPlayerState.MINI) scheduleAutoHideControls()
+    }
+
     fun applyZoomToWeb(scale: Float, panNormX: Float, panNormY: Float, animated: Boolean) {
         safeEvalJs(adBlockEngine.buildSetVideoZoomScript(scale, panNormX, panNormY, animated))
     }
@@ -862,7 +897,8 @@ class WatchMiniPlayerController(
                     webView,
                     adBlockEngine.buildDocumentStartAdBlockScript(
                         initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
-                        isWatchContainer = true
+                        isWatchContainer = true,
+                        initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
                     ),
                     YOUTUBE_ORIGIN_RULES
                 )
@@ -982,7 +1018,8 @@ class WatchMiniPlayerController(
                     safeEvalJs(
                         adBlockEngine.buildDocumentStartAdBlockScript(
                             initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
-                            isWatchContainer = true
+                            isWatchContainer = true,
+                            initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
                         )
                     )
                 }
@@ -1149,7 +1186,7 @@ class WatchMiniPlayerController(
         val card = binding.miniPlayerCard
         card.radius = 0f
         card.strokeWidth = 0
-        card.cardElevation = 0f
+        card.cardElevation = 8f * density
         if (clearTransform) {
             card.translationX = 0f
             card.translationY = 0f
@@ -1307,7 +1344,7 @@ class WatchMiniPlayerController(
         card.translationY = curY
         card.radius = curR
         card.strokeWidth = if (p > 0.35f) dp(1) else 0
-        card.cardElevation = lerp(0f, 16f * density, p)
+        card.cardElevation = lerp(8f * density, 16f * density, p)
 
         val logicalW = videoLogicalW.takeIf { it > 1f } ?: startW.toFloat().coerceAtLeast(1f)
         val endScale = (endW.toFloat() / logicalW).coerceIn(0.05f, 4f)

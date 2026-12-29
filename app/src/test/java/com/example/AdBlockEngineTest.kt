@@ -25,29 +25,34 @@ class AdBlockEngineTest {
     }
 
     @Test
-    fun `document start script differentiates watch container and patches XHR safely`() {
+    fun `document start script differentiates watch container and enforces feed autoplay off`() {
         val engine = AdBlockEngine(isEnabled = true)
         val watchStart = engine.buildDocumentStartAdBlockScript(
             initialAdBlockEnabled = true,
-            isWatchContainer = true
+            isWatchContainer = true,
+            initialPlaybackInFeeds = false
         )
         val browseStart = engine.buildDocumentStartAdBlockScript(
             initialAdBlockEnabled = true,
-            isWatchContainer = false
+            isWatchContainer = false,
+            initialPlaybackInFeeds = false
         )
 
         assertTrue(watchStart.contains("window.__tlIsWatchContainer = true"))
         assertTrue(browseStart.contains("window.__tlIsWatchContainer = false"))
+        assertTrue(browseStart.contains("HTMLMediaElement.prototype.play"))
+        assertTrue(browseStart.contains("readFeedAutoplayFlag"))
+        assertTrue(browseStart.contains("return false;"))
         assertTrue(watchStart.contains("Array.prototype.slice.call(arguments)"))
         assertTrue(watchStart.contains("document.addEventListener('visibilitychange'"))
     }
 
     @Test
-    fun `injection script includes trusted tap guard single morph watch CSS and bridge hooks`() {
+    fun `injection script includes trusted tap guard single morph watch CSS feed disable and bridge hooks`() {
         val engine = AdBlockEngine(isEnabled = true)
         val watchScript = engine.buildInjectionScript(
             isDarkTheme = true,
-            settings = AppSettings(),
+            settings = AppSettings(playbackInFeedsEnabled = false),
             isWatchWebView = true
         )
 
@@ -60,6 +65,27 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("requestOpenVideo"))
         assertTrue(watchScript.contains("requestOpenBrowseUrl"))
         assertTrue(watchScript.contains("requestMinimize"))
+        assertTrue(watchScript.contains("#inline-preview-player"))
+        assertTrue(watchScript.contains("__tl_feed_autoplay"))
+        assertFalse(watchScript.contains("if (v.closest('#movie_player, .html5-video-player, #player-container-id, #player')) {\n              return false;"))
+    }
+
+    @Test
+    fun `zoom and seek scripts target fullscreenElement inline transform and absolute seek`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val zoomIn = engine.buildSetVideoZoomScript(scale = 1.45f, panNormX = 0.1f, panNormY = -0.05f, animated = true)
+        val zoomReset = engine.buildSetVideoZoomScript(scale = 1.0f, panNormX = 0f, panNormY = 0f, animated = false)
+        val fillQuery = engine.buildQueryZoomFillScaleScript()
+        val timeQuery = engine.buildGetVideoTimeStateScript()
+        val absSeek = engine.buildSeekAbsoluteScript(125)
+
+        assertTrue(zoomIn.contains("document.fullscreenElement"))
+        assertTrue(zoomIn.contains("setProperty('transform', transformVal, 'important')"))
+        assertTrue(zoomReset.contains("removeProperty('transform')"))
+        assertTrue(fillQuery.contains("document.fullscreenElement"))
+        assertTrue(timeQuery.contains("cur + '|' + dur"))
+        assertTrue(absSeek.contains("let target = Math.max(0, 125)"))
+        assertTrue(absSeek.contains("reportPlaybackProgress"))
     }
 
     @Test

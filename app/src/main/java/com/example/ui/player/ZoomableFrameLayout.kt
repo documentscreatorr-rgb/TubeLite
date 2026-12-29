@@ -12,12 +12,12 @@ import kotlin.math.hypot
 
 /**
  * Wraps the fullscreen or watch video container.
- * Passes normal taps, scrolling, and seekbar drags straight through to YouTube, while intercepting:
+ * Passes normal taps, scrolling, and bottom-scrubber drags straight through to YouTube, while intercepting:
  *  - Portrait vertical swipe-down on the top 16:9 video region -> smooth interactive minimize morph
- *  - Landscape 2-finger pinch-to-zoom & pan gestures
+ *  - Horizontal left/right swipe across the video body -> live backward/forward seek
+ *  - Landscape 2-finger pinch-to-zoom & zoomed pan gestures
  *  - Landscape left-side vertical drag -> Brightness (1-100%)
  *  - Landscape right-side vertical drag -> 200% Volume (0-200%)
- *  - Landscape zoomed-in 1-finger pan in the center body
  */
 class ZoomableFrameLayout @JvmOverloads constructor(
     context: Context,
@@ -35,6 +35,9 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         fun onVolumeGestureStart() {}
         fun onVolumeGestureDelta(deltaNorm: Float) {}
         fun onMediaGestureEnd() {}
+        fun onSeekGestureStart() {}
+        fun onSeekGestureDelta(totalDxNorm: Float) {}
+        fun onSeekGestureEnd(commit: Boolean) {}
         fun onPortraitMinimizeStart() {}
         fun onPortraitMinimizeDrag(totalDyPx: Float) {}
         fun onPortraitMinimizeEnd(totalDyPx: Float, velocityY: Float) {}
@@ -46,6 +49,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         PAN,
         BRIGHTNESS,
         VOLUME,
+        HORIZONTAL_SEEK,
         PORTRAIT_MINIMIZE
     }
 
@@ -53,6 +57,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     var zoomEnabled: Boolean = false
     var landscapeGesturesEnabled: Boolean = false
     var portraitMinimizeEnabled: Boolean = false
+    var seekGestureEnabled: Boolean = false
     var currentScaleProvider: () -> Float = { 1.0f }
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -107,6 +112,17 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         }
     )
 
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        if (disallowIntercept &&
+            (zoomEnabled || landscapeGesturesEnabled || portraitMinimizeEnabled || seekGestureEnabled)
+        ) {
+            // Keep parent interception alive so WebView / CustomView cannot block pinch, brightness,
+            // volume, portrait minimize, or horizontal seek swipes.
+            return
+        }
+        super.requestDisallowInterceptTouchEvent(disallowIntercept)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (zoomEnabled && ev.actionMasked == MotionEvent.ACTION_UP && mode == GestureMode.NONE) {
             val dist = hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble())
@@ -118,7 +134,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        val anyEnabled = zoomEnabled || landscapeGesturesEnabled || portraitMinimizeEnabled
+        val anyEnabled = zoomEnabled || landscapeGesturesEnabled || portraitMinimizeEnabled || seekGestureEnabled
         if (!anyEnabled) {
             mode = GestureMode.NONE
             recycleVelocityTracker()
@@ -160,11 +176,13 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                 val dist = hypot(dx.toDouble(), dy.toDouble())
                 if (dist <= touchSlop) return false
 
+                val videoPlayerBandBottom = (w * 0.5625f).coerceAtMost(h * 0.55f)
+                val safePortraitBand = (w * 0.04f)..(videoPlayerBandBottom * 0.86f)
+                val inSafeLandscapeBand = downY in (h * 0.08f)..(h * 0.80f)
+
                 if (portraitMinimizeEnabled) {
                     // Intercept downward swipes inside the 16:9 top video surface (avoid bottom scrubber edge)
-                    val videoPlayerBandBottom = (w * 0.5625f).coerceAtMost(h * 0.55f)
-                    val safeTopBand = (w * 0.04f)..(videoPlayerBandBottom * 0.88f)
-                    if (downY in safeTopBand && dy > touchSlop * 1.4f && dy > abs(dx) * 1.35f) {
+                    if (downY in safePortraitBand && dy > touchSlop * 1.35f && dy > abs(dx) * 1.35f) {
                         mode = GestureMode.PORTRAIT_MINIMIZE
                         listener?.onPortraitMinimizeStart()
                         listener?.onPortraitMinimizeDrag(dy)
@@ -174,17 +192,18 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                 }
 
                 val zoomedIn = zoomEnabled && currentScaleProvider() > 1.02f
-                val inSafeBand = downY in (h * 0.10f)..(h * 0.78f)
-                val isMostlyVertical = abs(dy) > abs(dx) * 1.30f
+                val isMostlyVertical = abs(dy) > abs(dx) * 1.25f
 
-                if (landscapeGesturesEnabled && inSafeBand && isMostlyVertical) {
+                if (landscapeGesturesEnabled && inSafeLandscapeBand && isMostlyVertical) {
                     val leftMaxX = if (zoomedIn) w * 0.24f else w * 0.50f
                     val rightMinX = if (zoomedIn) w * 0.76f else w * 0.50f
+                    val sweepSpan = (h * 0.58f).coerceAtLeast(1f)
                     when {
                         downX < leftMaxX -> {
                             mode = GestureMode.BRIGHTNESS
                             lastGestureY = ev.y
                             listener?.onBrightnessGestureStart()
+                            listener?.onBrightnessGestureDelta((downY - ev.y) / sweepSpan)
                             parent?.requestDisallowInterceptTouchEvent(true)
                             return true
                         }
@@ -192,13 +211,32 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                             mode = GestureMode.VOLUME
                             lastGestureY = ev.y
                             listener?.onVolumeGestureStart()
+                            listener?.onVolumeGestureDelta(((downY - ev.y) / sweepSpan) * 2.0f)
                             parent?.requestDisallowInterceptTouchEvent(true)
                             return true
                         }
                     }
                 }
 
-                if (zoomedIn && downY in (h * 0.14f)..(h * 0.74f)) {
+                val inSeekVerticalBand = if (landscapeGesturesEnabled) {
+                    inSafeLandscapeBand
+                } else {
+                    downY in safePortraitBand
+                }
+                if (seekGestureEnabled &&
+                    !zoomedIn &&
+                    inSeekVerticalBand &&
+                    abs(dx) > touchSlop * 1.25f &&
+                    abs(dx) > abs(dy) * 1.45f
+                ) {
+                    mode = GestureMode.HORIZONTAL_SEEK
+                    listener?.onSeekGestureStart()
+                    listener?.onSeekGestureDelta(dx / w)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+
+                if (zoomedIn && downY in (h * 0.12f)..(h * 0.78f)) {
                     mode = GestureMode.PAN
                     lastPanX = ev.x
                     lastPanY = ev.y
@@ -216,7 +254,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!zoomEnabled && !landscapeGesturesEnabled && !portraitMinimizeEnabled) {
+        if (!zoomEnabled && !landscapeGesturesEnabled && !portraitMinimizeEnabled && !seekGestureEnabled) {
             return super.onTouchEvent(event)
         }
 
@@ -244,7 +282,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                 if (event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val w = width.coerceAtLeast(1).toFloat()
                     val h = height.coerceAtLeast(1).toFloat()
-                    val sweepSpan = (h * 0.65f).coerceAtLeast(1f)
+                    val sweepSpan = (h * 0.58f).coerceAtLeast(1f)
                     when (mode) {
                         GestureMode.PORTRAIT_MINIMIZE -> {
                             val totalDy = (event.y - downY).coerceAtLeast(0f)
@@ -263,6 +301,10 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                             if (dy != 0f) {
                                 listener?.onVolumeGestureDelta((dy / sweepSpan) * 2.0f)
                             }
+                        }
+                        GestureMode.HORIZONTAL_SEEK -> {
+                            val totalDxNorm = (event.x - downX) / w
+                            listener?.onSeekGestureDelta(totalDxNorm)
                         }
                         GestureMode.PAN -> {
                             val dx = event.x - lastPanX
@@ -313,6 +355,9 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                         listener?.onPortraitMinimizeEnd(totalDy, velY)
                     }
                     GestureMode.BRIGHTNESS, GestureMode.VOLUME -> listener?.onMediaGestureEnd()
+                    GestureMode.HORIZONTAL_SEEK -> {
+                        listener?.onSeekGestureEnd(commit = event.actionMasked == MotionEvent.ACTION_UP)
+                    }
                     GestureMode.PAN, GestureMode.PINCH -> listener?.onGestureEnd()
                     GestureMode.NONE -> Unit
                 }
