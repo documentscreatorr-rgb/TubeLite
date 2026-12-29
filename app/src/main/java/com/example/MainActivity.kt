@@ -492,7 +492,10 @@ class MainActivity :
             }
         }
 
+        val transparentPoster = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         webView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap = transparentPoster
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 super.onProgressChanged(view, newProgress)
                 if (isLibraryVisible || isSubscriptionsVisible || isFullscreen) {

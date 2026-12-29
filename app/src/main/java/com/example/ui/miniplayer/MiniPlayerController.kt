@@ -216,7 +216,14 @@ class MiniPlayerController(
         }
 
         webView.addJavascriptInterface(MiniPlayerBridge(this), MiniPlayerBridge.INTERFACE_NAME)
+        val transparentPoster = android.graphics.Bitmap.createBitmap(
+            1,
+            1,
+            android.graphics.Bitmap.Config.ARGB_8888
+        )
         webView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): android.graphics.Bitmap = transparentPoster
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 super.onProgressChanged(view, newProgress)
                 if (!isActive || !isWebViewAlive) return
