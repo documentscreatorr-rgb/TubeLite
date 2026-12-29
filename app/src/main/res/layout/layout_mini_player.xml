@@ -19,32 +19,28 @@
         android:id="@+id/miniVideoContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/yt_black"
+        android:background="@color/yt_bg"
         android:clipChildren="true"
         android:clipToOutline="true"
         android:clipToPadding="true">
 
-        <!-- Always visible at alpha=1 so Chromium HWUI never throttles video frame rendering -->
-        <com.example.ui.player.KeepAliveWebView
-            android:id="@+id/miniPlayerWebView"
-            android:layout_width="320dp"
-            android:layout_height="180dp"
-            android:background="@color/yt_black"
-            android:scaleX="0.725"
-            android:scaleY="0.725"
-            android:transformPivotX="0dp"
-            android:transformPivotY="0dp" />
-
-        <!-- Thumbnail placeholder overlaid cleanly until first video frame renders, then fades out -->
-        <ImageView
-            android:id="@+id/ivMiniThumbnail"
+        <!-- Persistent single Watch/Mini/PiP WebView wrapped in landscape zoom/gesture + portrait minimize frame -->
+        <com.example.ui.player.ZoomableFrameLayout
+            android:id="@+id/watchZoomContainer"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/yt_black"
-            android:contentDescription="@string/cd_thumbnail"
-            android:scaleType="centerCrop" />
+            android:clipChildren="true">
 
-        <!-- Subtle non-blocking buffering indicator when floating stream buffers -->
+            <com.example.ui.player.KeepAliveWebView
+                android:id="@+id/watchWebView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/yt_bg"
+                android:transformPivotX="0dp"
+                android:transformPivotY="0dp" />
+        </com.example.ui.player.ZoomableFrameLayout>
+
+        <!-- Subtle non-blocking buffering indicator when floating/PiP stream buffers -->
         <ProgressBar
             android:id="@+id/miniBufferingSpinner"
             style="?android:attr/progressBarStyleSmall"
@@ -55,7 +51,7 @@
             android:indeterminateTint="@android:color/white"
             android:visibility="gone" />
 
-        <!-- Gesture target for drag, edge-snap, swipe-dismiss, and tap-to-toggle controls -->
+        <!-- Gesture target active ONLY in minimized floating mode (drag, edge-snap, swipe-dismiss, tap-to-toggle) -->
         <View
             android:id="@+id/miniTouchOverlay"
             android:layout_width="match_parent"
@@ -63,9 +59,10 @@
             android:background="@android:color/transparent"
             android:clickable="true"
             android:contentDescription="@string/cd_mini_player_expand"
-            android:focusable="true" />
+            android:focusable="true"
+            android:visibility="gone" />
 
-        <!-- Auto-hiding translucent floating PiP controls overlay -->
+        <!-- Auto-hiding translucent floating Mini-Player controls overlay -->
         <LinearLayout
             android:id="@+id/miniControlsOverlay"
             android:layout_width="match_parent"
@@ -195,7 +192,7 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- Slim live YouTube-red playback progress bar along bottom edge -->
+        <!-- Slim live YouTube-red playback progress bar along bottom edge (Mini & PiP modes) -->
         <ProgressBar
             android:id="@+id/miniPlayerProgress"
             style="?android:attr/progressBarStyleHorizontal"
@@ -206,6 +203,7 @@
             android:max="1000"
             android:progress="0"
             android:progressBackgroundTint="#55FFFFFF"
-            android:progressTint="@color/yt_red" />
+            android:progressTint="@color/yt_red"
+            android:visibility="gone" />
     </FrameLayout>
 </com.google.android.material.card.MaterialCardView>

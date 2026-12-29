@@ -18,6 +18,12 @@ class WebBridge(
         fun onSaveRequested(url: String, title: String, channelName: String)
         fun onSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String)
         fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int)
+        fun onOpenVideoRequested(url: String) {}
+        fun onOpenBrowseUrlRequested(url: String) {}
+        fun onMinimizeRequested() {}
+        fun onBufferingStateChanged(isBuffering: Boolean) {}
+        fun onMuteStateChanged(isMuted: Boolean) {}
+        fun onVideoReady() {}
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -90,6 +96,38 @@ class WebBridge(
         val safePos = if (currentTimeSec.isFinite() && currentTimeSec >= 0.0) currentTimeSec.toInt() else 0
         val safeDur = if (durationSec.isFinite() && durationSec > 0.0) durationSec.toInt() else 0
         mainHandler.post { listener.onPlaybackProgress(url, safePos, safeDur) }
+    }
+
+    @JavascriptInterface
+    fun requestOpenVideo(url: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post { listener.onOpenVideoRequested(url) }
+    }
+
+    @JavascriptInterface
+    fun requestOpenBrowseUrl(url: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post { listener.onOpenBrowseUrlRequested(url) }
+    }
+
+    @JavascriptInterface
+    fun requestMinimize() {
+        mainHandler.post { listener.onMinimizeRequested() }
+    }
+
+    @JavascriptInterface
+    fun setBufferingState(isBuffering: Boolean) {
+        mainHandler.post { listener.onBufferingStateChanged(isBuffering) }
+    }
+
+    @JavascriptInterface
+    fun setMuteState(isMuted: Boolean) {
+        mainHandler.post { listener.onMuteStateChanged(isMuted) }
+    }
+
+    @JavascriptInterface
+    fun notifyVideoReady() {
+        mainHandler.post { listener.onVideoReady() }
     }
 
     companion object {

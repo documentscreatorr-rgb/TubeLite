@@ -186,17 +186,11 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/incognitoBanner">
 
-        <com.example.ui.player.ZoomableFrameLayout
-            android:id="@+id/watchZoomContainer"
+        <com.example.ui.player.KeepAliveWebView
+            android:id="@+id/webView"
             android:layout_width="match_parent"
-            android:layout_height="match_parent">
-
-            <com.example.ui.player.KeepAliveWebView
-                android:id="@+id/webView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/yt_bg" />
-        </com.example.ui.player.ZoomableFrameLayout>
+            android:layout_height="match_parent"
+            android:background="@color/yt_bg" />
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <!-- Clean YouTube-styled Offline / Error retry overlay -->
@@ -235,34 +229,18 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Floating 16:9 In-App PiP Video Window (draggable, snaps to edges, resizable) -->
+    <!-- Unified Persistent Watch Player <-> Floating 16:9 Mini-Player / System PiP Window -->
     <include
         android:id="@+id/miniPlayer"
         layout="@layout/layout_mini_player"
-        android:layout_width="232dp"
-        android:layout_height="130dp"
-        android:layout_marginEnd="12dp"
-        android:layout_marginBottom="12dp"
-        android:elevation="16dp"
-        app:layout_constraintBottom_toTopOf="@id/navDivider"
-        app:layout_constraintEnd_toEndOf="parent" />
-
-    <!-- Slim live YouTube-red progress bar for Watch-mode System PiP (matches Mini-Player) -->
-    <ProgressBar
-        android:id="@+id/pipWatchProgress"
-        style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="0dp"
-        android:layout_height="3dp"
-        android:elevation="26dp"
-        android:indeterminate="false"
-        android:max="1000"
-        android:progress="0"
-        android:progressBackgroundTint="#55FFFFFF"
-        android:progressTint="@color/yt_red"
+        android:layout_height="0dp"
+        android:elevation="16dp"
         android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toTopOf="@id/navDivider"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent" />
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <!-- Subtle top divider above BottomNavigationView -->
     <View

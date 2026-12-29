@@ -60,9 +60,10 @@ import com.example.data.repository.LibraryTab
 import com.example.databinding.ActivityMainBinding
 import com.example.ui.download.DownloadQualityBottomSheet
 import com.example.ui.library.LibraryFragment
-import com.example.ui.miniplayer.MiniPlayerController
 import com.example.ui.player.LandscapeGestureController
 import com.example.ui.player.LandscapeZoomController
+import com.example.ui.player.WatchMiniPlayerController
+import com.example.ui.player.WatchPlayerState
 import com.example.ui.player.ZoomableFrameLayout
 import com.example.ui.search.SearchSuggestionAdapter
 import com.example.ui.search.SearchSuggestionItem
@@ -77,11 +78,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 class MainActivity :
     AppCompatActivity(),
     WebBridge.BridgeListener,
+    WatchMiniPlayerController.Host,
     LibraryFragment.Host,
     SubscriptionsFragment.Host,
     SettingsBottomSheet.Host,
@@ -90,7 +91,7 @@ class MainActivity :
     private lateinit var binding: ActivityMainBinding
     private lateinit var repository: LibraryRepository
     private lateinit var adBlockEngine: AdBlockEngine
-    private lateinit var miniPlayerController: MiniPlayerController
+    private lateinit var watchMiniPlayerController: WatchMiniPlayerController
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var splashDismissed = false
@@ -106,20 +107,13 @@ class MainActivity :
     private var isVideoPlaying = false
     private lateinit var landscapeZoomController: LandscapeZoomController
     private lateinit var landscapeGestureController: LandscapeGestureController
-    private var isMiniPlayerPlaying = false
     private var enteringPipMode = false
-    private var isMainWatchHandoffActive = false
-    private var handoffSnapshotSec = 0
-    private var handoffStartedAtMs = 0L
-    private val handoffSafetyRunnable = Runnable { finishWatchToMiniHandoff() }
-    private var suppressMiniAutoCloseUntilMs: Long = 0L
     private var suppressLandscapeWatchUntilMs: Long = 0L
     private var isSwipeAllowedFromJs = true
     private var hasMainFrameError = false
     private var suppressNavSelection = false
     private var isWebViewAlive = false
     private var hasInjectedCurrentLoad = false
-    private var wasMiniActiveForBridge = false
     private var lastPipParamsSignature: String? = null
 
     private var currentVideoUrl: String = YoutubeUrlHelper.HOME_URL
@@ -143,18 +137,18 @@ class MainActivity :
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_PIP_CONTROL) return
             val controlType = intent.getIntExtra(EXTRA_PIP_CONTROL_TYPE, -1)
-            val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
+            val watchActive = isWatchActive()
             when (controlType) {
                 PIP_CONTROL_REWIND -> {
-                    if (miniActive) {
-                        miniPlayerController.seekByFromSystemPip(-10)
+                    if (watchActive) {
+                        watchMiniPlayerController.seekBy(-10)
                     } else {
                         safeEvalJs(adBlockEngine.buildMainSeekByScript(-10))
                     }
                 }
                 PIP_CONTROL_PLAY_PAUSE -> {
-                    if (miniActive) {
-                        miniPlayerController.togglePlayPauseFromSystemPip()
+                    if (watchActive) {
+                        watchMiniPlayerController.togglePlayPause()
                     } else {
                         safeEvalJs(adBlockEngine.buildMainTogglePlayScript()) { res ->
                             val nowPlaying = res == "true"
@@ -167,8 +161,8 @@ class MainActivity :
                     }
                 }
                 PIP_CONTROL_FORWARD -> {
-                    if (miniActive) {
-                        miniPlayerController.seekByFromSystemPip(10)
+                    if (watchActive) {
+                        watchMiniPlayerController.seekBy(10)
                     } else {
                         safeEvalJs(adBlockEngine.buildMainSeekByScript(10))
                     }
@@ -196,10 +190,10 @@ class MainActivity :
         applySystemBarAppearance()
         applyWindowInsets()
         setupWebView()
+        setupMiniPlayer()
         setupLandscapeZoom()
         setupTopHeader()
         setupSearchOverlay()
-        setupMiniPlayer()
         setupSwipeRefresh()
         setupBottomNavigation()
         setupIncognitoBanner()
@@ -226,7 +220,13 @@ class MainActivity :
             isSubscriptionsVisible = savedInstanceState.getBoolean(STATE_SUBSCRIPTIONS_VISIBLE, false)
             dismissSplash()
         } else if (isNetworkAvailable()) {
-            loadUrlInWebView(initialUrl)
+            val initialRoute = YoutubeUrlHelper.detectRoute(initialUrl)
+            if (initialRoute == AppRoute.WATCH && YoutubeUrlHelper.isWatchableVideoUrl(initialUrl)) {
+                loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
+                watchMiniPlayerController.openVideo(initialUrl, startExpanded = true)
+            } else {
+                loadUrlInWebView(initialUrl)
+            }
         } else {
             showOfflineOverlay()
             dismissSplash()
@@ -264,13 +264,19 @@ class MainActivity :
         super.onNewIntent(intent)
         setIntent(intent)
         extractIncomingUrl(intent)?.let { incoming ->
-            if (YoutubeUrlHelper.isWatchableVideoUrl(incoming) ||
-                YoutubeUrlHelper.detectRoute(incoming) == AppRoute.SHORTS
-            ) {
-                miniPlayerController.close(animate = false)
+            val route = YoutubeUrlHelper.detectRoute(incoming)
+            if (route == AppRoute.WATCH && YoutubeUrlHelper.isWatchableVideoUrl(incoming)) {
+                showWebViewContent(animate = false)
+                watchMiniPlayerController.openVideo(incoming, startExpanded = true)
+            } else {
+                if (route == AppRoute.SHORTS && isWatchActive()) {
+                    watchMiniPlayerController.close(animate = false)
+                } else if (isWatchExpanded()) {
+                    watchMiniPlayerController.minimize(animate = true)
+                }
+                showWebViewContent(animate = false)
+                loadUrlInWebView(incoming)
             }
-            showWebViewContent(animate = false)
-            loadUrlInWebView(incoming)
         }
     }
 
@@ -370,7 +376,7 @@ class MainActivity :
                     webView,
                     adBlockEngine.buildDocumentStartAdBlockScript(
                         initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
-                        isMiniPlayer = false
+                        isWatchContainer = false
                     ),
                     YOUTUBE_ORIGIN_RULES
                 )
@@ -410,9 +416,10 @@ class MainActivity :
                 if (scheme == "intent" || scheme == "vnd.youtube" || scheme == "youtube") {
                     val extracted = YoutubeUrlHelper.extractVideoId(url)
                     if (extracted != null) {
-                        loadUrlInWebView(YoutubeUrlHelper.buildWatchUrl(extracted))
-                    } else if (isCurrentlyOnWatchPage()) {
-                        showSnackbar(getString(R.string.msg_signin_blocked_inapp))
+                        watchMiniPlayerController.openVideo(
+                            YoutubeUrlHelper.buildWatchUrl(extracted),
+                            startExpanded = true
+                        )
                     }
                     return true
                 }
@@ -424,9 +431,6 @@ class MainActivity :
                     url.contains("open_app", ignoreCase = true) ||
                     (host.endsWith("youtube.com") && path.startsWith("/signin"))
                 ) {
-                    if (isCurrentlyOnWatchPage()) {
-                        showSnackbar(getString(R.string.msg_signin_blocked_inapp))
-                    }
                     return true
                 }
 
@@ -435,16 +439,25 @@ class MainActivity :
                     path.startsWith("/shorts")
                 ) {
                     val videoId = YoutubeUrlHelper.extractVideoId(url)
-                    val redirectUrl = if (videoId != null) {
-                        YoutubeUrlHelper.buildWatchUrl(videoId)
+                    if (videoId != null) {
+                        watchMiniPlayerController.openVideo(
+                            YoutubeUrlHelper.buildWatchUrl(videoId),
+                            startExpanded = true
+                        )
                     } else {
-                        YoutubeUrlHelper.HOME_URL
+                        loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
                     }
-                    loadUrlInWebView(redirectUrl)
                     return true
                 }
 
                 if (YoutubeUrlHelper.isInternalUrl(url)) {
+                    val normalized = YoutubeUrlHelper.normalizeToMobileUrl(url)
+                    if (YoutubeUrlHelper.detectRoute(normalized) == AppRoute.WATCH &&
+                        YoutubeUrlHelper.isWatchableVideoUrl(normalized)
+                    ) {
+                        watchMiniPlayerController.openVideo(normalized, startExpanded = true)
+                        return true
+                    }
                     return false
                 }
 
@@ -457,20 +470,17 @@ class MainActivity :
                 hasMainFrameError = false
                 hasInjectedCurrentLoad = false
                 binding.pageProgressBar.isVisible =
-                    !isLibraryVisible && !isSubscriptionsVisible && !isFullscreen
+                    !isLibraryVisible && !isSubscriptionsVisible && !isFullscreen && !isWatchExpanded()
                 binding.pageProgressBar.progress = 15
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     safeEvalJs(
                         adBlockEngine.buildDocumentStartAdBlockScript(
                             initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
-                            isMiniPlayer = false
+                            isWatchContainer = false
                         )
                     )
                 }
-                if (isMainWatchHandoffActive && !YoutubeUrlHelper.isWatchableVideoUrl(url)) {
-                    finishWatchToMiniHandoff()
-                }
-                if (::miniPlayerController.isInitialized && miniPlayerController.isActive) {
+                if (isWatchActive()) {
                     safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
                 }
                 if (!url.isNullOrBlank()) {
@@ -492,7 +502,7 @@ class MainActivity :
                 } else {
                     safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();")
                     syncSubscriptionsToWebView()
-                    if (::miniPlayerController.isInitialized && miniPlayerController.isActive) {
+                    if (isWatchActive()) {
                         safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
                     }
                 }
@@ -613,17 +623,15 @@ class MainActivity :
     private fun injectAdBlockAndCleanup() {
         val script = adBlockEngine.buildInjectionScript(
             isDarkTheme = isDarkModeActive(),
-            settings = repository.appSettings.value
+            settings = repository.appSettings.value,
+            isWatchWebView = false
         )
         safeEvalJs(script)
         syncSubscriptionsToWebView()
-        if (::miniPlayerController.isInitialized && miniPlayerController.isActive) {
+        if (isWatchActive()) {
             safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
         }
-        if (isLandscapeWatch) {
-            safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(true))
-        }
-        if (::landscapeZoomController.isInitialized && landscapeZoomController.isActive) {
+        if (::landscapeZoomController.isInitialized && landscapeZoomController.isActive && isFullscreen) {
             landscapeZoomController.refreshFillScale()
         }
     }
@@ -641,13 +649,21 @@ class MainActivity :
         landscapeZoomController = LandscapeZoomController(
             binding = binding.landscapeZoomHud,
             onApplyZoomToWeb = { scale, panNormX, panNormY, animated ->
-                safeEvalJs(adBlockEngine.buildSetVideoZoomScript(scale, panNormX, panNormY, animated))
+                if (isWatchActive() && !isFullscreen) {
+                    watchMiniPlayerController.applyZoomToWeb(scale, panNormX, panNormY, animated)
+                } else {
+                    safeEvalJs(adBlockEngine.buildSetVideoZoomScript(scale, panNormX, panNormY, animated))
+                }
             },
             onQueryFillScale = { callback ->
-                safeEvalJs(adBlockEngine.buildQueryZoomFillScaleScript()) { raw ->
-                    val cleaned = raw?.trim()?.trim('"')
-                    val parsed = cleaned?.toFloatOrNull() ?: 1.25f
-                    callback(parsed)
+                if (isWatchActive() && !isFullscreen) {
+                    watchMiniPlayerController.queryZoomFillScale(callback)
+                } else {
+                    safeEvalJs(adBlockEngine.buildQueryZoomFillScaleScript()) { raw ->
+                        val cleaned = raw?.trim()?.trim('"')
+                        val parsed = cleaned?.toFloatOrNull() ?: 1.25f
+                        callback(parsed)
+                    }
                 }
             }
         )
@@ -695,11 +711,23 @@ class MainActivity :
             override fun onMediaGestureEnd() {
                 landscapeGestureController.onGestureEnd()
             }
+
+            override fun onPortraitMinimizeStart() {
+                watchMiniPlayerController.startInteractivePortraitMinimize()
+            }
+
+            override fun onPortraitMinimizeDrag(totalDyPx: Float) {
+                watchMiniPlayerController.updateInteractivePortraitMinimize(totalDyPx)
+            }
+
+            override fun onPortraitMinimizeEnd(totalDyPx: Float, velocityY: Float) {
+                watchMiniPlayerController.finishInteractivePortraitMinimize(totalDyPx, velocityY)
+            }
         }
         binding.fullscreenContainer.listener = touchListener
         binding.fullscreenContainer.currentScaleProvider = { landscapeZoomController.scale }
-        binding.watchZoomContainer.listener = touchListener
-        binding.watchZoomContainer.currentScaleProvider = { landscapeZoomController.scale }
+        watchMiniPlayerController.zoomContainer.listener = touchListener
+        watchMiniPlayerController.zoomContainer.currentScaleProvider = { landscapeZoomController.scale }
     }
 
     private fun setupSwipeRefresh() {
@@ -714,6 +742,7 @@ class MainActivity :
                 !isSwipeAllowedFromJs ||
                 isFullscreen ||
                 isLandscapeWatch ||
+                isWatchExpanded() ||
                 !repository.appSettings.value.swipeRefreshEnabled
         }
         binding.swipeRefreshLayout.setOnRefreshListener {
@@ -732,135 +761,32 @@ class MainActivity :
     }
 
     private fun setupMiniPlayer() {
-        miniPlayerController = MiniPlayerController(
+        watchMiniPlayerController = WatchMiniPlayerController(
             activity = this,
+            rootContainer = binding.rootContainer,
+            navDivider = binding.navDivider,
             binding = binding.miniPlayer,
             adBlockEngine = adBlockEngine,
             repository = repository,
             userAgent = MOBILE_CHROME_USER_AGENT,
             isDarkMode = { isDarkModeActive() },
-            onExpandVideo = { url, resumeSec ->
-                val id = YoutubeUrlHelper.extractVideoId(url)
-                lastAutoResumedVideoId = id
-                pendingExplicitResumeSec = 0
-                showWebViewContent(animate = true)
-                selectBottomNavProgrammatically(R.id.nav_home)
-                val target = if (resumeSec > 1) "$url&t=${resumeSec}s" else url
-                loadUrlInWebView(target)
-            },
-            onSaveProgress = { url, posSec, durSec ->
-                lifecycleScope.launch {
-                    repository.savePlaybackProgress(url, posSec, durSec)
-                }
-            },
-            onStateChanged = { active, playing ->
-                val activeChanged = active != wasMiniActiveForBridge
-                val playingChanged = isMiniPlayerPlaying != playing
-                if (!active) {
-                    isMainWatchHandoffActive = false
-                    mainHandler.removeCallbacks(handoffSafetyRunnable)
-                }
-                if (activeChanged) {
-                    wasMiniActiveForBridge = active
-                    if (!active || !isMainWatchHandoffActive) {
-                        safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(active))
-                    }
-                }
-                if (playingChanged || activeChanged) {
-                    isMiniPlayerPlaying = playing
-                    updateKeepScreenOnFlag()
-                    updateSystemPipParams()
-                }
-            },
-            onHandoffVideoReady = {
-                finishWatchToMiniHandoff()
-            }
+            subscribedKeysProvider = { subscribedChannelKeys },
+            host = this
         )
-        miniPlayerController.setup()
+        watchMiniPlayerController.setup()
     }
 
-    private fun isCurrentlyOnWatchPage(): Boolean {
-        val webUrl = if (isWebViewAlive) binding.webView.url else null
-        return !isLibraryVisible &&
-            !isSubscriptionsVisible &&
-            !isFullscreen &&
-            YoutubeUrlHelper.detectRoute(webUrl ?: currentVideoUrl) == AppRoute.WATCH &&
-            YoutubeUrlHelper.isWatchableVideoUrl(webUrl ?: currentVideoUrl)
-    }
+    private fun isWatchActive(): Boolean =
+        ::watchMiniPlayerController.isInitialized && watchMiniPlayerController.isActive
 
-    private fun minimizeCurrentVideoAndRun(afterNavigate: () -> Unit) {
-        if (!isWebViewAlive || isFinishing || isDestroyed) {
-            afterNavigate()
-            return
-        }
-        val watchUrl = binding.webView.url?.takeIf { YoutubeUrlHelper.isWatchableVideoUrl(it) }
-            ?: currentVideoUrl
-        val wasPlayingHint = isVideoPlaying
-
-        runCatching {
-            // Read current playback position WITHOUT pausing main video so audio stays continuous during handoff
-            binding.webView.evaluateJavascript(
-                adBlockEngine.buildPauseAndSnapshotScript(pauseImmediately = false)
-            ) { raw ->
-                if (isFinishing || isDestroyed) return@evaluateJavascript
-                var shouldMinimize = wasPlayingHint
-                var startSec = 0
-                if (!raw.isNullOrBlank() && raw != "null") {
-                    runCatching {
-                        val unwrapped = if (raw.startsWith("\"")) {
-                            JSONObject("{\"v\":$raw}").getString("v")
-                        } else {
-                            raw
-                        }
-                        val obj = JSONObject(unwrapped)
-                        val hasVideo = obj.optBoolean("hasVideo", false)
-                        val playing = obj.optBoolean("playing", false)
-                        val ended = obj.optBoolean("ended", false)
-                        startSec = obj.optInt("time", 0).coerceAtLeast(0)
-                        shouldMinimize = hasVideo && !ended && (playing || startSec > 0 || wasPlayingHint)
-                    }
-                }
-                if (startSec >= 5 && YoutubeUrlHelper.isWatchableVideoUrl(watchUrl)) {
-                    lifecycleScope.launch {
-                        repository.savePlaybackProgress(watchUrl, startSec, 0)
-                    }
-                }
-                if (shouldMinimize && YoutubeUrlHelper.isWatchableVideoUrl(watchUrl)) {
-                    suppressMiniAutoCloseUntilMs = System.currentTimeMillis() + 1500L
-                    isVideoPlaying = false
-                    isMainWatchHandoffActive = true
-                    handoffSnapshotSec = startSec
-                    handoffStartedAtMs = System.currentTimeMillis()
-                    mainHandler.removeCallbacks(handoffSafetyRunnable)
-                    mainHandler.postDelayed(handoffSafetyRunnable, 1400L)
-                    updateSystemPipParams()
-                    miniPlayerController.show(
-                        videoUrl = watchUrl,
-                        startSeconds = startSec,
-                        startHandoffMuted = true
-                    )
-                }
-                afterNavigate()
-            }
-        }.onFailure {
-            afterNavigate()
-        }
-    }
-
-    private fun finishWatchToMiniHandoff() {
-        if (!isMainWatchHandoffActive) return
-        isMainWatchHandoffActive = false
-        mainHandler.removeCallbacks(handoffSafetyRunnable)
-        val elapsedSec = ((System.currentTimeMillis() - handoffStartedAtMs) / 1000L).toInt().coerceIn(0, 4)
-        val syncSec = if (handoffSnapshotSec > 0) handoffSnapshotSec + elapsedSec else -1
-        if (::miniPlayerController.isInitialized && miniPlayerController.isActive) {
-            miniPlayerController.completeHandoff(syncSeconds = syncSec)
-        }
-        safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
-    }
+    private fun isWatchExpanded(): Boolean =
+        ::watchMiniPlayerController.isInitialized && watchMiniPlayerController.isExpanded
 
     private fun setupTopHeader() {
         binding.headerBrandContainer.setOnClickListener {
+            if (isWatchExpanded()) {
+                watchMiniPlayerController.minimize(animate = true)
+            }
             showWebViewContent(animate = false)
             selectBottomNavProgrammatically(R.id.nav_home)
             if (YoutubeUrlHelper.detectRoute(binding.webView.url) != AppRoute.HOME) {
@@ -997,13 +923,12 @@ class MainActivity :
         lastSearchQuery = clean
         repository.addSearchQuery(clean)
         closeSearchOverlay()
-        val onWatch = isCurrentlyOnWatchPage()
-        val navigate = {
-            showWebViewContent(animate = false)
-            selectBottomNavProgrammatically(R.id.nav_home)
-            loadUrlInWebView(YoutubeUrlHelper.SEARCH_URL + Uri.encode(clean))
+        if (isWatchExpanded()) {
+            watchMiniPlayerController.minimize(animate = true)
         }
-        if (onWatch) minimizeCurrentVideoAndRun(navigate) else navigate()
+        showWebViewContent(animate = false)
+        selectBottomNavProgrammatically(R.id.nav_home)
+        loadUrlInWebView(YoutubeUrlHelper.SEARCH_URL + Uri.encode(clean))
     }
 
     private fun showKeyboard(view: View) {
@@ -1023,38 +948,35 @@ class MainActivity :
             if (suppressNavSelection) return@setOnItemSelectedListener true
             when (item.itemId) {
                 R.id.nav_home -> {
-                    val onWatch = isCurrentlyOnWatchPage()
-                    val action = {
-                        showWebViewContent(animate = true)
-                        if (YoutubeUrlHelper.detectRoute(binding.webView.url) != AppRoute.HOME) {
-                            loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
-                        } else {
-                            safeEvalJs("window.scrollTo({top:0,behavior:'smooth'});")
-                        }
+                    if (isWatchExpanded()) {
+                        watchMiniPlayerController.minimize(animate = true)
                     }
-                    if (onWatch) minimizeCurrentVideoAndRun(action) else action()
+                    showWebViewContent(animate = true)
+                    if (YoutubeUrlHelper.detectRoute(binding.webView.url) != AppRoute.HOME) {
+                        loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
+                    } else {
+                        safeEvalJs("window.scrollTo({top:0,behavior:'smooth'});")
+                    }
                     true
                 }
                 R.id.nav_shorts -> {
-                    miniPlayerController.close(animate = false)
+                    watchMiniPlayerController.close(animate = false)
                     showWebViewContent(animate = true)
                     loadUrlInWebView(YoutubeUrlHelper.SHORTS_URL)
                     true
                 }
                 R.id.nav_subscriptions -> {
-                    val onWatch = isCurrentlyOnWatchPage()
-                    val action: () -> Unit = {
-                        showSubscriptionsContent(animate = true)
+                    if (isWatchExpanded()) {
+                        watchMiniPlayerController.minimize(animate = true)
                     }
-                    if (onWatch) minimizeCurrentVideoAndRun(action) else action()
+                    showSubscriptionsContent(animate = true)
                     true
                 }
                 R.id.nav_library -> {
-                    val onWatch = isCurrentlyOnWatchPage()
-                    val action: () -> Unit = {
-                        showLibraryContent(animate = true)
+                    if (isWatchExpanded()) {
+                        watchMiniPlayerController.minimize(animate = true)
                     }
-                    if (onWatch) minimizeCurrentVideoAndRun(action) else action()
+                    showLibraryContent(animate = true)
                     true
                 }
                 else -> false
@@ -1099,19 +1021,13 @@ class MainActivity :
                     exitFullscreenMode()
                     return
                 }
+                if (isWatchExpanded()) {
+                    watchMiniPlayerController.minimize(animate = true)
+                    return
+                }
                 if (isLibraryVisible || isSubscriptionsVisible) {
                     showWebViewContent(animate = true)
                     syncBottomNavWithUrl(binding.webView.url)
-                    return
-                }
-                if (isCurrentlyOnWatchPage()) {
-                    minimizeCurrentVideoAndRun {
-                        if (isWebViewAlive && binding.webView.canGoBack()) {
-                            binding.webView.goBack()
-                        } else {
-                            loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
-                        }
-                    }
                     return
                 }
                 if (isWebViewAlive && binding.webView.canGoBack()) {
@@ -1197,16 +1113,17 @@ class MainActivity :
         binding.incognitoBanner.isVisible =
             settings.incognitoModeEnabled && !immersive
         binding.swipeRefreshLayout.isEnabled =
-            settings.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible && !isFullscreen && !isLandscapeWatch
+            settings.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible && !isFullscreen && !isLandscapeWatch && !isWatchExpanded()
         binding.bottomNavigation.menu.findItem(R.id.nav_shorts)?.isVisible =
             !settings.hideShortsEnabled
         updateKeepScreenOnFlag()
     }
 
     private fun updateKeepScreenOnFlag() {
+        val watchPlaying = isWatchActive() && watchMiniPlayerController.isPlaying
         val shouldKeepOn =
             repository.appSettings.value.keepScreenOnEnabled &&
-                (isVideoPlaying || isMiniPlayerPlaying || isFullscreen || isLandscapeWatch)
+                (watchPlaying || isVideoPlaying || isFullscreen || isLandscapeWatch)
         if (shouldKeepOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -1217,25 +1134,9 @@ class MainActivity :
     private fun syncUiForUrl(url: String) {
         currentVideoUrl = url
         val route = YoutubeUrlHelper.detectRoute(url)
-        val isWatchable = YoutubeUrlHelper.isWatchableVideoUrl(url)
 
-        if (isMainWatchHandoffActive && route != AppRoute.WATCH) {
-            finishWatchToMiniHandoff()
-        }
-
-        // Close mini-player automatically if the user starts watching a new video or Shorts
-        if (::miniPlayerController.isInitialized &&
-            miniPlayerController.isActive &&
-            System.currentTimeMillis() >= suppressMiniAutoCloseUntilMs
-        ) {
-            val newVideoId = YoutubeUrlHelper.extractVideoId(url)
-            if (route == AppRoute.SHORTS ||
-                (isWatchable && newVideoId != null && newVideoId != miniPlayerController.activeVideoId)
-            ) {
-                wasMiniActiveForBridge = false
-                safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(false))
-                miniPlayerController.close(animate = false)
-            }
+        if (route == AppRoute.SHORTS && isWatchActive()) {
+            watchMiniPlayerController.close(animate = false)
         }
 
         if (!isLibraryVisible && !isSubscriptionsVisible) {
@@ -1436,8 +1337,8 @@ class MainActivity :
                 if (!isFinishing && !isDestroyed) {
                     binding.splashOverlay.root.isVisible = false
                     mainHandler.postDelayed({
-                        if (!isFinishing && !isDestroyed && ::miniPlayerController.isInitialized) {
-                            miniPlayerController.prewarm()
+                        if (!isFinishing && !isDestroyed && ::watchMiniPlayerController.isInitialized) {
+                            watchMiniPlayerController.prewarm()
                         }
                     }, 300L)
                 }
@@ -1463,9 +1364,8 @@ class MainActivity :
         binding.pageProgressBar.isVisible = false
         binding.incognitoBanner.isVisible = false
         binding.swipeRefreshLayout.isEnabled = false
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.close(animate = false)
-            miniPlayerController.setHiddenByChrome(true)
+        if (isWatchExpanded()) {
+            watchMiniPlayerController.updateExpandedBoundsForOrientation()
         }
 
         val controller = WindowCompat.getInsetsController(window, binding.fullscreenContainer)
@@ -1498,14 +1398,14 @@ class MainActivity :
             binding.incognitoBanner.isVisible =
                 repository.appSettings.value.incognitoModeEnabled && !isInPipModeSafe()
             binding.swipeRefreshLayout.isEnabled =
-                repository.appSettings.value.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible
+                repository.appSettings.value.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible && !isWatchExpanded()
             val controller = WindowCompat.getInsetsController(window, binding.rootContainer)
             controller.show(WindowInsetsCompat.Type.systemBars())
             applySystemBarAppearance()
         }
         updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.setHiddenByChrome(isInPipModeSafe())
+        if (isWatchActive()) {
+            watchMiniPlayerController.updateExpandedBoundsForOrientation()
         }
 
         updateKeepScreenOnFlag()
@@ -1527,8 +1427,7 @@ class MainActivity :
 
     private fun updateLandscapeWatchState(orientation: Int = resources.configuration.orientation) {
         if (!::binding.isInitialized) return
-        val onWatch = YoutubeUrlHelper.detectRoute(currentVideoUrl) == AppRoute.WATCH &&
-            YoutubeUrlHelper.isWatchableVideoUrl(currentVideoUrl)
+        val watchExpanded = isWatchExpanded()
         val suppressed = System.currentTimeMillis() < suppressLandscapeWatchUntilMs
         val next = !isFullscreen &&
             !suppressed &&
@@ -1536,11 +1435,10 @@ class MainActivity :
             !isLibraryVisible &&
             !isSubscriptionsVisible &&
             orientation == Configuration.ORIENTATION_LANDSCAPE &&
-            onWatch
+            watchExpanded
 
         if (next != isLandscapeWatch) {
             isLandscapeWatch = next
-            safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(next))
             val controller = WindowCompat.getInsetsController(window, binding.rootContainer)
             if (next) {
                 binding.topHeaderBar.isVisible = false
@@ -1556,13 +1454,18 @@ class MainActivity :
                 binding.navDivider.isVisible = true
                 binding.incognitoBanner.isVisible = repository.appSettings.value.incognitoModeEnabled
                 binding.swipeRefreshLayout.isEnabled =
-                    repository.appSettings.value.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible
+                    repository.appSettings.value.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible && !isWatchExpanded()
                 updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 applySystemBarAppearance()
             }
+            if (isWatchActive()) {
+                watchMiniPlayerController.updateExpandedBoundsForOrientation()
+            }
             updateKeepScreenOnFlag()
             ViewCompat.requestApplyInsets(binding.rootContainer)
+        } else if (isWatchActive()) {
+            watchMiniPlayerController.updateExpandedBoundsForOrientation()
         }
         syncZoomControllerAvailability(showHudImmediately = next && !isFullscreen)
     }
@@ -1571,15 +1474,19 @@ class MainActivity :
         if (!::landscapeZoomController.isInitialized) return
         val inPip = isInPipModeSafe()
         val allowFullscreenZoom = isFullscreen && !inPip
-        val allowWatchZoom = isLandscapeWatch && !isFullscreen && !inPip
+        val allowWatchZoom = isLandscapeWatch && !isFullscreen && !inPip && isWatchExpanded()
+        val allowPortraitMinimize = isWatchExpanded() && !isLandscapeWatch && !isFullscreen && !inPip
         binding.fullscreenContainer.zoomEnabled = allowFullscreenZoom
         binding.fullscreenContainer.landscapeGesturesEnabled = allowFullscreenZoom
-        binding.watchZoomContainer.zoomEnabled = allowWatchZoom
-        binding.watchZoomContainer.landscapeGesturesEnabled = allowWatchZoom
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.zoomContainer.zoomEnabled = allowWatchZoom
+            watchMiniPlayerController.zoomContainer.landscapeGesturesEnabled = allowWatchZoom
+            watchMiniPlayerController.zoomContainer.portraitMinimizeEnabled = allowPortraitMinimize
+        }
 
         if (allowFullscreenZoom || allowWatchZoom) {
             landscapeZoomController.activate(showHudImmediately = showHudImmediately)
-        } else if (!isFullscreen && !isLandscapeWatch || inPip) {
+        } else if ((!isFullscreen && !isLandscapeWatch) || inPip) {
             landscapeZoomController.deactivate(resetZoom = true)
             if (::landscapeGestureController.isInitialized) {
                 landscapeGestureController.resetBrightnessOverrideOnPortrait()
@@ -1589,21 +1496,21 @@ class MainActivity :
 
     override fun onPause() {
         super.onPause()
-        val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
+        val watchActive = isWatchActive()
         val keepAliveForPip = isInPipModeSafe() || enteringPipMode || shouldAutoEnterSystemPip()
-        if (keepAliveForPip) {
-            if (!miniActive && isWebViewAlive) {
+        if (watchActive) {
+            if (isWebViewAlive) {
+                binding.webView.onPause()
+            }
+            watchMiniPlayerController.onPause(keepAliveForPip)
+        } else {
+            if (keepAliveForPip && isWebViewAlive) {
                 binding.webView.setKeepPlayingInBackground(true)
                 binding.webView.onResume()
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
-            } else if (miniActive && isWebViewAlive && !isMainWatchHandoffActive) {
+            } else if (isWebViewAlive) {
                 binding.webView.onPause()
             }
-        } else if (isWebViewAlive) {
-            binding.webView.onPause()
-        }
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.onPause(keepAliveForPip)
         }
     }
 
@@ -1613,8 +1520,8 @@ class MainActivity :
         if (isWebViewAlive) {
             binding.webView.onResume()
         }
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.onResume()
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.onResume()
         }
         updateKeepScreenOnFlag()
         updateSystemPipParams()
@@ -1622,24 +1529,22 @@ class MainActivity :
 
     override fun onStop() {
         super.onStop()
-        if (!isInPipModeSafe() && !enteringPipMode) {
-            if (isWebViewAlive) {
-                binding.webView.onPause()
-            }
-            if (::miniPlayerController.isInitialized) {
-                miniPlayerController.forcePause()
-            }
+        val inPip = isInPipModeSafe() || enteringPipMode
+        if (!inPip && isWebViewAlive) {
+            binding.webView.onPause()
+        }
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.onStop(inPip)
         }
         runCatching { CookieManager.getInstance().flush() }
     }
 
     private fun shouldAutoEnterSystemPip(): Boolean {
-        val miniWantsPip = ::miniPlayerController.isInitialized && miniPlayerController.shouldKeepPlayingInPip
+        val watchWantsPip = isWatchActive() && watchMiniPlayerController.shouldKeepPlayingInPip
         return repository.appSettings.value.autoPipEnabled && (
-            (isVideoPlaying && !isLibraryVisible && !isSubscriptionsVisible) ||
+            watchWantsPip ||
                 isFullscreen ||
-                isMiniPlayerPlaying ||
-                miniWantsPip
+                (isVideoPlaying && !isLibraryVisible && !isSubscriptionsVisible)
             )
     }
 
@@ -1669,8 +1574,8 @@ class MainActivity :
 
     private fun buildSystemPipParams(): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
-        val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
-        val activePlaying = if (miniActive) miniPlayerController.isPlaying else isVideoPlaying
+        val watchActive = isWatchActive()
+        val activePlaying = if (watchActive) watchMiniPlayerController.isPlaying else isVideoPlaying
         val actions = listOf(
             createPipRemoteAction(
                 iconRes = R.drawable.ic_replay_10,
@@ -1703,10 +1608,10 @@ class MainActivity :
 
     private fun updateSystemPipParams() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isFinishing && !isDestroyed) {
-            val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
-            val activePlaying = if (miniActive) miniPlayerController.isPlaying else isVideoPlaying
+            val watchActive = isWatchActive()
+            val activePlaying = if (watchActive) watchMiniPlayerController.isPlaying else isVideoPlaying
             val autoEnter = shouldAutoEnterSystemPip()
-            val sig = "$autoEnter|$activePlaying|$miniActive|${isInPipModeSafe()}"
+            val sig = "$autoEnter|$activePlaying|$watchActive|${isInPipModeSafe()}"
             if (sig == lastPipParamsSignature) return
             lastPipParamsSignature = sig
             buildSystemPipParams()?.let { params ->
@@ -1718,9 +1623,8 @@ class MainActivity :
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (shouldAutoEnterSystemPip()) {
-            val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
-            if (miniActive) {
-                miniPlayerController.notifyEnteringPip()
+            if (isWatchActive()) {
+                watchMiniPlayerController.notifyEnteringPip()
             } else {
                 if (isWebViewAlive) binding.webView.setKeepPlayingInBackground(true)
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
@@ -1754,14 +1658,13 @@ class MainActivity :
             enteringPipMode = false
         }
 
-        val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
+        val watchActive = isWatchActive()
         val hideChrome = isInPictureInPictureMode || isFullscreen || isLandscapeWatch
         binding.bottomNavigation.isVisible = !hideChrome
         binding.navDivider.isVisible = !hideChrome
         binding.incognitoBanner.isVisible =
             !hideChrome && repository.appSettings.value.incognitoModeEnabled
         binding.pageProgressBar.isVisible = false
-        binding.pipWatchProgress.isVisible = isInPictureInPictureMode && !miniActive
 
         if (isInPictureInPictureMode) {
             closeSearchOverlay()
@@ -1770,9 +1673,9 @@ class MainActivity :
             binding.subscriptionsContainer.isVisible = false
             binding.offlineOverlay.root.isVisible = false
             syncZoomControllerAvailability(showHudImmediately = false)
-            if (miniActive) {
+            if (watchActive) {
                 binding.swipeRefreshLayout.isVisible = false
-                miniPlayerController.setSystemPipMode(true)
+                watchMiniPlayerController.setSystemPipMode(true)
             } else {
                 binding.swipeRefreshLayout.isVisible = !isFullscreen
                 if (isWebViewAlive) {
@@ -1783,11 +1686,11 @@ class MainActivity :
             }
             updateSystemPipParams()
         } else {
-            if (!miniActive) {
+            if (watchActive) {
+                watchMiniPlayerController.setSystemPipMode(false)
+            } else {
                 if (isWebViewAlive) binding.webView.setKeepPlayingInBackground(false)
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
-            } else {
-                miniPlayerController.setSystemPipMode(false)
             }
             binding.libraryContainer.isVisible = isLibraryVisible
             binding.subscriptionsContainer.isVisible = isSubscriptionsVisible
@@ -1869,7 +1772,7 @@ class MainActivity :
         }.show()
     }
 
-    // --- WebBridge.BridgeListener ---
+    // --- WebBridge.BridgeListener (Browse WebView) ---
 
     override fun onPlaybackStateChanged(isPlaying: Boolean) {
         if (isVideoPlaying == isPlaying) return
@@ -1890,22 +1793,29 @@ class MainActivity :
 
     override fun onRouteChanged(url: String) {
         val route = YoutubeUrlHelper.detectRoute(url)
-        if (route == AppRoute.WATCH) {
-            val newId = YoutubeUrlHelper.extractVideoId(url)
-            if (newId != null && newId != lastAutoResumedVideoId) {
-                maybeAutoResumeVideo(url)
+        if (route == AppRoute.WATCH && YoutubeUrlHelper.isWatchableVideoUrl(url)) {
+            val normalized = YoutubeUrlHelper.normalizeToMobileUrl(url)
+            watchMiniPlayerController.openVideo(normalized, startExpanded = true)
+            if (isWebViewAlive && binding.webView.canGoBack()) {
+                binding.webView.goBack()
+            } else {
+                loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
             }
-        } else {
-            lastAutoResumedVideoId = null
+            return
         }
+        lastAutoResumedVideoId = null
         syncUiForUrl(url)
     }
 
+    override fun onOpenVideoRequested(url: String) {
+        if (!YoutubeUrlHelper.isWatchableVideoUrl(url)) return
+        watchMiniPlayerController.openVideo(
+            YoutubeUrlHelper.normalizeToMobileUrl(url),
+            startExpanded = true
+        )
+    }
+
     override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
-        if (durationSec > 0) {
-            val permille = ((positionSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
-            binding.pipWatchProgress.progress = permille
-        }
         lifecycleScope.launch {
             repository.savePlaybackProgress(url, positionSec, durationSec)
         }
@@ -1957,16 +1867,20 @@ class MainActivity :
     }
 
     override fun onDownloadRequested(url: String, title: String, channelName: String) {
-        val targetUrl = url.takeIf { YoutubeUrlHelper.isWatchableVideoUrl(it) } ?: currentVideoUrl
-        val resolvedTitle = title.ifBlank { currentVideoTitle }
-        val resolvedChannel = channelName.ifBlank { currentVideoChannel }
+        val targetUrl = url.takeIf { YoutubeUrlHelper.isWatchableVideoUrl(it) }
+            ?: watchMiniPlayerController.activeVideoUrl.takeIf { YoutubeUrlHelper.isWatchableVideoUrl(it) }
+            ?: currentVideoUrl
+        val resolvedTitle = title.ifBlank { watchMiniPlayerController.activeVideoTitle.ifBlank { currentVideoTitle } }
+        val resolvedChannel = channelName.ifBlank { watchMiniPlayerController.activeVideoChannel.ifBlank { currentVideoChannel } }
         showDownloadQualitySheet(targetUrl, resolvedTitle, resolvedChannel)
     }
 
     override fun onSaveRequested(url: String, title: String, channelName: String) {
-        val targetUrl = url.takeIf { YoutubeUrlHelper.isWatchableVideoUrl(it) } ?: currentVideoUrl
-        val resolvedTitle = title.ifBlank { currentVideoTitle }
-        val resolvedChannel = channelName.ifBlank { currentVideoChannel }
+        val targetUrl = url.takeIf { YoutubeUrlHelper.isWatchableVideoUrl(it) }
+            ?: watchMiniPlayerController.activeVideoUrl.takeIf { YoutubeUrlHelper.isWatchableVideoUrl(it) }
+            ?: currentVideoUrl
+        val resolvedTitle = title.ifBlank { watchMiniPlayerController.activeVideoTitle.ifBlank { currentVideoTitle } }
+        val resolvedChannel = channelName.ifBlank { watchMiniPlayerController.activeVideoChannel.ifBlank { currentVideoChannel } }
         if (!YoutubeUrlHelper.isWatchableVideoUrl(targetUrl)) {
             showSnackbar(getString(R.string.msg_no_active_video))
             return
@@ -2004,30 +1918,100 @@ class MainActivity :
         }
     }
 
-    private fun openLibraryTab(tab: LibraryTab) {
-        val navigate = {
-            selectBottomNavProgrammatically(R.id.nav_library)
-            showLibraryContent(animate = true)
-            (supportFragmentManager.findFragmentByTag(LibraryFragment.TAG) as? LibraryFragment)
-                ?.selectTab(tab)
+    // --- WatchMiniPlayerController.Host ---
+
+    override fun onWatchStateChanged(state: WatchPlayerState, videoUrl: String, isPlaying: Boolean) {
+        safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(state != WatchPlayerState.HIDDEN))
+        updateLandscapeWatchState()
+        updateKeepScreenOnFlag()
+        updateSystemPipParams()
+        syncZoomControllerAvailability()
+    }
+
+    override fun onWatchOpenBrowseUrl(url: String) {
+        val route = YoutubeUrlHelper.detectRoute(url)
+        if (route == AppRoute.SHORTS) {
+            watchMiniPlayerController.close(animate = false)
         }
-        if (isCurrentlyOnWatchPage()) {
-            minimizeCurrentVideoAndRun { navigate() }
-        } else {
-            navigate()
+        showWebViewContent(animate = false)
+        syncBottomNavWithUrl(url)
+        loadUrlInWebView(url)
+    }
+
+    override fun onWatchShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+        if (customView != null) {
+            callback.onCustomViewHidden()
+            return
+        }
+        customView = view
+        customViewCallback = callback
+        enterFullscreenMode(view)
+    }
+
+    override fun onWatchHideCustomView() {
+        exitFullscreenMode()
+    }
+
+    override fun onWatchShareRequested(url: String, title: String) {
+        shareLink(url, title)
+    }
+
+    override fun onWatchDownloadRequested(url: String, title: String, channelName: String) {
+        onDownloadRequested(url, title, channelName)
+    }
+
+    override fun onWatchSaveRequested(url: String, title: String, channelName: String) {
+        onSaveRequested(url, title, channelName)
+    }
+
+    override fun onWatchSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) {
+        onSubscribeRequested(channelName, channelUrl, avatarUrl)
+    }
+
+    override fun onWatchAdSkipped() {
+        adBlockEngine.recordSkippedAd()
+    }
+
+    override fun onWatchVideoMetaUpdated(url: String, title: String, channelName: String) {
+        if (YoutubeUrlHelper.isWatchableVideoUrl(url)) {
+            recordCurrentVideoIfNeeded(url, title, channelName)
         }
     }
 
+    override fun onWatchPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
+        lifecycleScope.launch {
+            repository.savePlaybackProgress(url, positionSec, durationSec)
+        }
+    }
+
+    override fun onWatchRendererRecovered() {
+        if (!isFinishing && !isDestroyed) {
+            showSnackbar(getString(R.string.msg_renderer_recovered))
+        }
+    }
+
+    override fun onWatchProgressBarChanged(progress: Int) = Unit
+
+    override fun isFullscreenActive(): Boolean = isFullscreen
+
+    override fun isLandscapeWatchActive(): Boolean = isLandscapeWatch
+
+    private fun openLibraryTab(tab: LibraryTab) {
+        if (isWatchExpanded()) {
+            watchMiniPlayerController.minimize(animate = true)
+        }
+        selectBottomNavProgrammatically(R.id.nav_library)
+        showLibraryContent(animate = true)
+        (supportFragmentManager.findFragmentByTag(LibraryFragment.TAG) as? LibraryFragment)
+            ?.selectTab(tab)
+    }
+
     private fun openSubscriptionsScreen() {
-        val navigate = {
-            selectBottomNavProgrammatically(R.id.nav_subscriptions)
-            showSubscriptionsContent(animate = true)
+        if (isWatchExpanded()) {
+            watchMiniPlayerController.minimize(animate = true)
         }
-        if (isCurrentlyOnWatchPage()) {
-            minimizeCurrentVideoAndRun { navigate() }
-        } else {
-            navigate()
-        }
+        selectBottomNavProgrammatically(R.id.nav_subscriptions)
+        showSubscriptionsContent(animate = true)
     }
 
     // --- DownloadQualityBottomSheet.Host ---
@@ -2067,8 +2051,16 @@ class MainActivity :
     // --- LibraryFragment.Host ---
 
     override fun onOpenVideoFromLibrary(url: String) {
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.close(animate = false)
+        val route = YoutubeUrlHelper.detectRoute(url)
+        if (route == AppRoute.WATCH && YoutubeUrlHelper.isWatchableVideoUrl(url)) {
+            watchMiniPlayerController.openVideo(
+                YoutubeUrlHelper.normalizeToMobileUrl(url),
+                startExpanded = true
+            )
+            return
+        }
+        if (isWatchExpanded()) {
+            watchMiniPlayerController.minimize(animate = true)
         }
         lastAutoResumedVideoId = null
         pendingExplicitResumeSec = 0
@@ -2114,8 +2106,9 @@ class MainActivity :
     override fun onAdBlockSettingChanged(enabled: Boolean) {
         adBlockEngine.isEnabled = enabled
         syncSettingsToWebView()
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.syncSettings()
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.syncSettings()
+            watchMiniPlayerController.reloadCurrentIfActive()
         }
         if (isWebViewAlive) {
             binding.webView.reload()
@@ -2126,8 +2119,8 @@ class MainActivity :
     override fun onSettingsUpdated(settings: AppSettings) {
         applyAppSettingsToUi(settings)
         syncSettingsToWebView()
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.syncSettings()
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.syncSettings()
         }
     }
 
@@ -2143,6 +2136,9 @@ class MainActivity :
         if (isWebViewAlive) {
             binding.webView.clearCache(true)
         }
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.clearCache()
+        }
         showSnackbar(getString(R.string.msg_cache_cleared))
     }
 
@@ -2157,15 +2153,14 @@ class MainActivity :
     override fun onSettingsReset() {
         applyAppSettingsToUi(repository.appSettings.value)
         syncSettingsToWebView()
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.syncSettings()
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.syncSettings()
         }
         showSnackbar(getString(R.string.msg_settings_reset))
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(splashFallbackRunnable)
-        mainHandler.removeCallbacks(handoffSafetyRunnable)
         if (isPipReceiverRegistered) {
             isPipReceiverRegistered = false
             runCatching { unregisterReceiver(pipActionReceiver) }
@@ -2180,8 +2175,8 @@ class MainActivity :
         if (::landscapeGestureController.isInitialized) {
             landscapeGestureController.release()
         }
-        if (::miniPlayerController.isInitialized) {
-            miniPlayerController.destroy()
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.destroy()
         }
         if (isWebViewAlive) {
             isWebViewAlive = false

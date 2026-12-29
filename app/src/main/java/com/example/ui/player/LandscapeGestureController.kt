@@ -1,6 +1,7 @@
 package com.example.ui.player
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
@@ -8,15 +9,16 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Window
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.core.view.isVisible
 import com.example.R
 import com.example.databinding.LayoutLandscapeGestureHudBinding
 import kotlin.math.roundToInt
 
 /**
- * Handles invisible left-side brightness (0-100%) and right-side 200% volume (0-200%)
- * vertical swipe gestures in landscape playback mode, with a minimal transient frosted
- * percentage pill that appears only during active touch dragging and fades out smoothly.
+ * Handles invisible left-side brightness (1-100%) and right-side 200% volume (0-200%)
+ * vertical swipe gestures in landscape playback mode, with an enhanced frosted percentage
+ * capsule that animates smoothly during active touch dragging and fades out automatically.
  */
 class LandscapeGestureController(
     private val context: Context,
@@ -114,7 +116,6 @@ class LandscapeGestureController(
             volumeNorm = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
             lastAppliedStreamStep = curVol
         } else if (curVol < maxVol && curVol != lastAppliedStreamStep) {
-            // Respect hardware volume button changes made outside the gesture
             volumeNorm = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
             lastAppliedStreamStep = curVol
             applyLoudnessBoost(0f)
@@ -160,28 +161,42 @@ class LandscapeGestureController(
 
     private fun showBrightnessPill() {
         val pct = (brightnessValue * 100f).roundToInt().coerceIn(1, 100)
+        val warmAmber = 0xFFFFD54F.toInt()
         binding.ivGestureIcon.setImageResource(R.drawable.ic_brightness)
+        binding.ivGestureIcon.imageTintList = ColorStateList.valueOf(warmAmber)
         binding.ivGestureIcon.contentDescription = context.getString(R.string.cd_gesture_brightness)
+        binding.tvGestureLabel.text = context.getString(R.string.gesture_label_brightness)
+        binding.tvGestureLabel.setTextColor(0xE6FFFFFF.toInt())
         binding.tvGestureValue.text = context.getString(R.string.gesture_percent_value, pct)
+        binding.tvGestureValue.setTextColor(0xFFFFFFFF.toInt())
         binding.gestureProgressBar.max = 100
         binding.gestureProgressBar.progress = pct
-        binding.gestureProgressBar.progressTintList =
-            android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
+        binding.gestureProgressBar.progressTintList = ColorStateList.valueOf(warmAmber)
         revealPill()
     }
 
     private fun showVolumePill() {
         val pct = (volumeNorm * 100f).roundToInt().coerceIn(0, 200)
+        val isBoost = pct > 100
+        val accentColor = when {
+            isBoost -> 0xFFFF453A.toInt()
+            pct == 0 -> 0xB3FFFFFF.toInt()
+            else -> 0xFFFFFFFF.toInt()
+        }
         binding.ivGestureIcon.setImageResource(
             if (pct == 0) R.drawable.ic_volume_off else R.drawable.ic_volume_up
         )
+        binding.ivGestureIcon.imageTintList = ColorStateList.valueOf(accentColor)
         binding.ivGestureIcon.contentDescription = context.getString(R.string.cd_gesture_volume)
+        binding.tvGestureLabel.text = context.getString(
+            if (isBoost) R.string.gesture_label_volume_boost else R.string.gesture_label_volume
+        )
+        binding.tvGestureLabel.setTextColor(if (isBoost) 0xFFFF8A80.toInt() else 0xE6FFFFFF.toInt())
         binding.tvGestureValue.text = context.getString(R.string.gesture_percent_value, pct)
+        binding.tvGestureValue.setTextColor(if (isBoost) 0xFFFF6E64.toInt() else 0xFFFFFFFF.toInt())
         binding.gestureProgressBar.max = 200
         binding.gestureProgressBar.progress = pct
-        val tintColor = if (pct > 100) 0xFFFF3B30.toInt() else 0xFFFFFFFF.toInt()
-        binding.gestureProgressBar.progressTintList =
-            android.content.res.ColorStateList.valueOf(tintColor)
+        binding.gestureProgressBar.progressTintList = ColorStateList.valueOf(accentColor)
         revealPill()
     }
 
@@ -191,10 +206,20 @@ class LandscapeGestureController(
         root.animate().cancel()
         if (!root.isVisible) {
             root.alpha = 0f
+            root.scaleX = 0.90f
+            root.scaleY = 0.90f
             root.isVisible = true
-            root.animate().alpha(1f).setDuration(90L).start()
+            root.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setInterpolator(DecelerateInterpolator())
+                .setDuration(105L)
+                .start()
         } else {
             root.alpha = 1f
+            root.scaleX = 1f
+            root.scaleY = 1f
         }
     }
 
@@ -203,10 +228,14 @@ class LandscapeGestureController(
         if (!root.isVisible) return
         root.animate()
             .alpha(0f)
-            .setDuration(180L)
+            .scaleX(0.94f)
+            .scaleY(0.94f)
+            .setDuration(190L)
             .withEndAction {
                 root.isVisible = false
                 root.alpha = 1f
+                root.scaleX = 1f
+                root.scaleY = 1f
             }
             .start()
     }
@@ -216,6 +245,8 @@ class LandscapeGestureController(
         root.animate().cancel()
         root.isVisible = false
         root.alpha = 1f
+        root.scaleX = 1f
+        root.scaleY = 1f
     }
 
     companion object {
@@ -223,6 +254,6 @@ class LandscapeGestureController(
         private const val MAX_BRIGHTNESS = 1.0f
         private const val MAX_VOLUME_NORM = 2.0f
         private const val MAX_BOOST_MB = 950
-        private const val AUTO_HIDE_MS = 650L
+        private const val AUTO_HIDE_MS = 750L
     }
 }

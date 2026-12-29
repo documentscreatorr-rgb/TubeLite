@@ -240,5 +240,8 @@
     <!-- Landscape Brightness & Volume Gestures -->
     <string name="cd_gesture_brightness">Screen brightness</string>
     <string name="cd_gesture_volume">Media volume</string>
+    <string name="gesture_label_brightness">Brightness</string>
+    <string name="gesture_label_volume">Volume</string>
+    <string name="gesture_label_volume_boost">Boost</string>
     <string name="gesture_percent_value">%1$d%%</string>
 </resources>
