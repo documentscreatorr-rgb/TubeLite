@@ -36,18 +36,8 @@ class AdBlockEngine(
             return false
         }
 
-        // Ultra-fast allow for media chunks, manifests, core watch/player APIs, BotGuard, & static CDNs.
+        // Ultra-fast allow for media chunks & manifests without blocking/stalling player retries (ads are stripped pre-playback & skipped at <100ms).
         if (url.contains("googlevideo.com", ignoreCase = true)) {
-            if (url.contains("/videoplayback", ignoreCase = true)) {
-                val isAdStream = url.contains("&oad=", ignoreCase = true) ||
-                    url.contains("?oad=", ignoreCase = true) ||
-                    url.contains("&adformat=", ignoreCase = true) ||
-                    url.contains("?adformat=", ignoreCase = true)
-                if (isAdStream) {
-                    incrementBlockedCount()
-                    return true
-                }
-            }
             return false
         }
         if (url.startsWith("https://i.ytimg.com/", ignoreCase = true) ||
@@ -67,9 +57,10 @@ class AdBlockEngine(
         }
 
         val lower = url.lowercase()
-        if (lower.startsWith("https://www.youtube.com/s/player/") ||
+        if (lower.startsWith("https://www.youtube.com/s/") ||
             lower.startsWith("https://m.youtube.com/s/") ||
-            lower.startsWith("https://www.youtube.com/s/desktop/") ||
+            lower.startsWith("https://m.youtube.com/sw.js") ||
+            lower.startsWith("https://www.youtube.com/sw.js") ||
             lower.startsWith("https://m.youtube.com/youtubei/v1/player?") ||
             lower.startsWith("https://www.youtube.com/youtubei/v1/player?") ||
             lower.startsWith("https://m.youtube.com/youtubei/v1/next") ||
@@ -80,6 +71,12 @@ class AdBlockEngine(
             lower.startsWith("https://www.youtube.com/youtubei/v1/search") ||
             lower.startsWith("https://m.youtube.com/api/timedtext") ||
             lower.startsWith("https://www.youtube.com/api/timedtext") ||
+            lower.startsWith("https://m.youtube.com/api/stats/playback") ||
+            lower.startsWith("https://www.youtube.com/api/stats/playback") ||
+            lower.startsWith("https://m.youtube.com/api/stats/watchtime") ||
+            lower.startsWith("https://www.youtube.com/api/stats/watchtime") ||
+            lower.startsWith("https://m.youtube.com/api/stats/atr") ||
+            lower.startsWith("https://www.youtube.com/api/stats/atr") ||
             lower.startsWith("https://m.youtube.com/watch?") ||
             lower.startsWith("https://www.youtube.com/watch?") ||
             lower.startsWith("https://m.youtube.com/get_video_info") ||
@@ -142,25 +139,50 @@ class AdBlockEngine(
     }
 
     /**
-     * Returns valid empty JSON `{}` for blocked YouTube JSON API endpoints so the player's
-     * `response.json()` calls never reject with SyntaxError, and 204 for trackers/scripts.
+     * Returns valid empty JSON `{}` or no-op JS for blocked YouTube ad/telemetry endpoints
+     * so the player never stalls on MIME errors or retry timeouts, and 204 for pixel pings.
      */
     fun createResponseForBlockedUrl(url: String): WebResourceResponse {
         val lower = url.lowercase()
-        return if (lower.contains("/youtubei/v1/player/ad_break") ||
-            lower.contains("/youtubei/v1/log_event") ||
-            lower.contains("/get_midroll_info")
-        ) {
-            WebResourceResponse(
-                "application/json",
-                "UTF-8",
-                200,
-                "OK",
-                mapOf("Cache-Control" to "no-store"),
-                ByteArrayInputStream("{}".toByteArray(Charsets.UTF_8))
-            )
-        } else {
-            createEmptyResponse()
+        val corsHeaders = mapOf(
+            "Cache-Control" to "no-store",
+            "Access-Control-Allow-Origin" to "*"
+        )
+        return when {
+            lower.endsWith(".js") ||
+                lower.contains("imasdk.googleapis.com") ||
+                lower.contains("adsbygoogle") ||
+                lower.contains("gpt.js") ||
+                lower.contains("gtm.js") ||
+                lower.contains("analytics.js") ||
+                lower.contains("/pagead/js") -> {
+                WebResourceResponse(
+                    "application/javascript",
+                    "UTF-8",
+                    200,
+                    "OK",
+                    corsHeaders,
+                    ByteArrayInputStream("/* ok */".toByteArray(Charsets.UTF_8))
+                )
+            }
+            lower.contains("/youtubei/v1/player/ad_break") ||
+                lower.contains("/youtubei/v1/log_event") ||
+                lower.contains("/get_midroll_info") ||
+                lower.contains("doubleclick.net") ||
+                lower.contains("googlesyndication.com") ||
+                lower.contains("googleadservices.com") ||
+                lower.contains("/pagead/") ||
+                lower.contains("/api/stats/ads") -> {
+                WebResourceResponse(
+                    "application/json",
+                    "UTF-8",
+                    200,
+                    "OK",
+                    corsHeaders,
+                    ByteArrayInputStream("{}".toByteArray(Charsets.UTF_8))
+                )
+            }
+            else -> createEmptyResponse()
         }
     }
 
@@ -170,7 +192,7 @@ class AdBlockEngine(
             "UTF-8",
             204,
             "No Content",
-            emptyMap(),
+            mapOf("Access-Control-Allow-Origin" to "*"),
             ByteArrayInputStream(ByteArray(0))
         )
     }
@@ -289,17 +311,68 @@ class AdBlockEngine(
           }
 
           window.__tubeliteAdBlockEnabled = readAdBlockFlag();
+          window.__tlMiniMode = $miniFlag;
+
+          // Prevent unintentional pauses from background/focus-loss checks in Mini-Player or Watch PiP.
+          try {
+            if (!window.__tlMediaPausePatched && typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
+              window.__tlMediaPausePatched = true;
+              const origMediaPause = HTMLMediaElement.prototype.pause;
+              window.__tlOrigMediaPause = origMediaPause;
+              HTMLMediaElement.prototype.pause = function() {
+                try {
+                  if (window.__tlMiniMode) {
+                    if (!window.__tlMiniAllowPause && !window.__tlMiniUserPaused && !window.__tlMiniClosed && !this.ended) {
+                      const inFeedPreview = this.closest && this.closest('ytm-video-preview-renderer, ytm-inline-player-renderer');
+                      if (!inFeedPreview) return;
+                    }
+                  } else if (window.__tlPipActive) {
+                    if (!window.__tlPipAllowPause && !window.__tlPipUserPaused && !this.ended) {
+                      const inPlayer = this.closest && this.closest('#movie_player, .html5-video-player');
+                      if (inPlayer) return;
+                    }
+                  }
+                } catch (_) {}
+                return origMediaPause.apply(this, arguments);
+              };
+            }
+          } catch (_) {}
+
+          // Ignore transient OS/Bluetooth pause callbacks right during PiP entry transitions.
+          try {
+            if (navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function') {
+              const origSetAction = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+              navigator.mediaSession.setActionHandler = function(action, handler) {
+                if (action === 'pause' && typeof handler === 'function') {
+                  return origSetAction(action, function(details) {
+                    if (window.__tlMiniMode && !window.__tlMiniUserPaused) {
+                      if (Date.now() - (window.__tlMiniPipChangedAt || 0) < 3000) return;
+                    }
+                    if (window.__tlPipActive && !window.__tlPipUserPaused) {
+                      if (Date.now() - (window.__tlPipChangedAt || 0) < 3000) return;
+                    }
+                    return handler.call(this, details);
+                  });
+                }
+                return origSetAction(action, handler);
+              };
+            }
+          } catch (_) {}
+
           if ($miniFlag) {
             window.__tlMiniAdBlock = window.__tubeliteAdBlockEnabled;
-            // Prevent background/PiP pause even during initial page bootstrap.
+            // Keep page always visible & focused during initial bootstrap and out-of-app PiP.
             try {
               Object.defineProperty(document, 'hidden', { configurable: true, get: function() { return false; } });
+              Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function() { return false; } });
               Object.defineProperty(document, 'visibilityState', { configurable: true, get: function() { return 'visible'; } });
+              Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: function() { return 'visible'; } });
               Object.defineProperty(document, 'hasFocus', { configurable: true, value: function() { return true; } });
             } catch (_) {}
             const stopEarlyHide = function(e) { e.stopImmediatePropagation(); };
             document.addEventListener('visibilitychange', stopEarlyHide, true);
             document.addEventListener('webkitvisibilitychange', stopEarlyHide, true);
+            document.addEventListener('freeze', stopEarlyHide, true);
             window.addEventListener('pagehide', stopEarlyHide, true);
             window.addEventListener('blur', stopEarlyHide, true);
             window.addEventListener('focusout', stopEarlyHide, true);
@@ -330,9 +403,21 @@ class AdBlockEngine(
             }, { once: true });
           } else {
             injectPreconnectHints();
-            if (!document.head) {
-              document.addEventListener('DOMContentLoaded', injectPreconnectHints, { once: true });
-            }
+            document.addEventListener('DOMContentLoaded', function() {
+              injectPreconnectHints();
+              try {
+                const pName = location.pathname || '';
+                if (pName.startsWith('/watch') || location.href.indexOf('watch?v=') !== -1) {
+                  const p = document.querySelector('#movie_player');
+                  const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
+                  if (p && typeof p.playVideo === 'function') p.playVideo();
+                  if (v && v.paused && !v.ended) {
+                    const pr = v.play();
+                    if (pr && typeof pr.catch === 'function') pr.catch(function() {});
+                  }
+                }
+              } catch (_) {}
+            }, { once: true });
           }
 
           const AD_KEYS = [
@@ -340,7 +425,8 @@ class AdBlockEngine(
             'playerAds',
             'adSlots',
             'adBreakHeartbeatParams',
-            'adBreakParams'
+            'adBreakParams',
+            'adRequestConfig'
           ];
 
           const AD_FETCH_TOKENS = [
@@ -370,9 +456,19 @@ class AdBlockEngine(
             }, 0);
           }
 
-          function stripAdPayload(obj) {
-            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+          function stripAdPayload(obj, depth) {
+            if (!obj || typeof obj !== 'object') return obj;
             if (!readAdBlockFlag()) return obj;
+            const d = depth || 0;
+            if (d > 4) return obj;
+            if (Array.isArray(obj)) {
+              for (let i = 0; i < obj.length; i++) {
+                if (obj[i] && typeof obj[i] === 'object') {
+                  stripAdPayload(obj[i], d + 1);
+                }
+              }
+              return obj;
+            }
             let stripped = false;
             for (let i = 0; i < AD_KEYS.length; i++) {
               const k = AD_KEYS[i];
@@ -390,8 +486,18 @@ class AdBlockEngine(
               }
             }
             try {
+              if (obj.auxiliaryUi && obj.auxiliaryUi.messageRenderers && obj.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel) {
+                delete obj.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel;
+                stripped = true;
+              }
               if (obj.playerResponse && typeof obj.playerResponse === 'object') {
-                stripAdPayload(obj.playerResponse);
+                stripAdPayload(obj.playerResponse, d + 1);
+              }
+              if (obj.response && typeof obj.response === 'object') {
+                stripAdPayload(obj.response, d + 1);
+              }
+              if (Array.isArray(obj.onResponseReceivedEndpoints)) {
+                stripAdPayload(obj.onResponseReceivedEndpoints, d + 1);
               }
             } catch (_) {}
             if (stripped) {
@@ -400,32 +506,51 @@ class AdBlockEngine(
             return obj;
           }
 
-          // Intercept ytInitialPlayerResponse as soon as YouTube writes it.
+          function maybeStripParsedJson(val) {
+            if (!val || typeof val !== 'object' || !readAdBlockFlag()) return val;
+            if (Array.isArray(val)) {
+              return stripAdPayload(val, 0);
+            }
+            if ('adPlacements' in val ||
+                'playerAds' in val ||
+                'adSlots' in val ||
+                'adBreakHeartbeatParams' in val ||
+                'adRequestConfig' in val ||
+                'playerResponse' in val ||
+                'response' in val ||
+                'auxiliaryUi' in val ||
+                'onResponseReceivedEndpoints' in val) {
+              return stripAdPayload(val, 0);
+            }
+            return val;
+          }
+
+          // Intercept ytInitialPlayerResponse and ytInitialData as soon as YouTube writes them.
           try {
-            let cachedPlayerResp = stripAdPayload(window.ytInitialPlayerResponse);
+            let cachedPlayerResp = stripAdPayload(window.ytInitialPlayerResponse, 0);
             Object.defineProperty(window, 'ytInitialPlayerResponse', {
               configurable: true,
               enumerable: true,
-              get: function() {
-                return cachedPlayerResp;
-              },
-              set: function(val) {
-                cachedPlayerResp = stripAdPayload(val);
-              }
+              get: function() { return cachedPlayerResp; },
+              set: function(val) { cachedPlayerResp = stripAdPayload(val, 0); }
+            });
+          } catch (_) {}
+          try {
+            let cachedInitialData = stripAdPayload(window.ytInitialData, 0);
+            Object.defineProperty(window, 'ytInitialData', {
+              configurable: true,
+              enumerable: true,
+              get: function() { return cachedInitialData; },
+              set: function(val) { cachedInitialData = stripAdPayload(val, 0); }
             });
           } catch (_) {}
 
-          // Fast O(1) strip on JSON.parse and Response.prototype.json for player/ad responses.
+          // Fast strip on JSON.parse and Response.prototype.json for player/ad responses (objects + arrays).
           try {
             const origParse = JSON.parse;
             JSON.parse = function(text, reviver) {
               const parsed = origParse.call(this, text, reviver);
-              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                if ('adPlacements' in parsed || 'playerAds' in parsed || 'adSlots' in parsed || 'adBreakHeartbeatParams' in parsed || 'playerResponse' in parsed) {
-                  return stripAdPayload(parsed);
-                }
-              }
-              return parsed;
+              return maybeStripParsedJson(parsed);
             };
           } catch (_) {}
 
@@ -434,18 +559,13 @@ class AdBlockEngine(
               const origJson = Response.prototype.json;
               Response.prototype.json = function() {
                 return origJson.call(this).then(function(data) {
-                  if (data && typeof data === 'object' && !Array.isArray(data)) {
-                    if ('adPlacements' in data || 'playerAds' in data || 'adSlots' in data || 'adBreakHeartbeatParams' in data || 'playerResponse' in data) {
-                      return stripAdPayload(data);
-                    }
-                  }
-                  return data;
+                  return maybeStripParsedJson(data);
                 });
               };
             }
           } catch (_) {}
 
-          // Short-circuit known ad/telemetry fetches cleanly (JSON `{}` for ad_break/midroll so player never throws).
+          // Short-circuit known ad/telemetry fetches cleanly with 200 `{}` so player never retries or stalls.
           try {
             if (typeof window.fetch === 'function') {
               const origFetch = window.fetch;
@@ -463,20 +583,38 @@ class AdBlockEngine(
                       if (reqUrl.indexOf(tok) !== -1) {
                         notifySkippedEarly();
                         if (typeof Response !== 'undefined') {
-                          if (tok === '/youtubei/v1/player/ad_break' || tok === '/get_midroll_info') {
-                            return Promise.resolve(new Response('{}', {
-                              status: 200,
-                              statusText: 'OK',
-                              headers: { 'Content-Type': 'application/json' }
-                            }));
-                          }
-                          return Promise.resolve(new Response('', { status: 204, statusText: 'No Content' }));
+                          return Promise.resolve(new Response('{}', {
+                            status: 200,
+                            statusText: 'OK',
+                            headers: { 'Content-Type': 'application/json' }
+                          }));
                         }
                       }
                     }
                   }
                 }
                 return origFetch.apply(this, arguments);
+              };
+            }
+          } catch (_) {}
+
+          // Short-circuit XHR ad requests as well so legacy ad pings never stall or fail.
+          try {
+            if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+              const origXhrOpen = XMLHttpRequest.prototype.open;
+              XMLHttpRequest.prototype.open = function(method, url) {
+                let targetUrl = typeof url === 'string' ? url : '';
+                if (targetUrl && readAdBlockFlag()) {
+                  const low = targetUrl.toLowerCase();
+                  for (let i = 0; i < AD_FETCH_TOKENS.length; i++) {
+                    if (low.indexOf(AD_FETCH_TOKENS[i]) !== -1) {
+                      notifySkippedEarly();
+                      targetUrl = 'data:application/json,{}';
+                      break;
+                    }
+                  }
+                }
+                return origXhrOpen.apply(this, [method, targetUrl, true]);
               };
             }
           } catch (_) {}
@@ -502,15 +640,28 @@ class AdBlockEngine(
 
     /**
      * Tells the main WebView whether the floating mini-player is active so feed previews
-     * pause instead of competing for Android AudioFocus with the floating video.
+     * abort immediately instead of competing for Android AudioFocus or hardware decoders.
      */
     fun buildSetMiniPlayerActiveScript(active: Boolean): String {
         val flag = if (active) "true" else "false"
         return """
         (function() {
           window.__tubeliteMiniActive = $flag;
-          if ($flag && typeof window.__tubeliteEnforceFeedPlayback === 'function') {
-            window.__tubeliteEnforceFeedPlayback();
+          if ($flag) {
+            try {
+              document.querySelectorAll('video').forEach(v => {
+                if (v.closest && !v.closest('#movie_player, .html5-video-player')) {
+                  v.pause();
+                  v.removeAttribute('src');
+                  v.load();
+                } else if (!v.paused) {
+                  v.pause();
+                }
+              });
+            } catch (_) {}
+            if (typeof window.__tubeliteEnforceFeedPlayback === 'function') {
+              window.__tubeliteEnforceFeedPlayback();
+            }
           }
         })();
         """.trimIndent()
@@ -1152,12 +1303,12 @@ class AdBlockEngine(
               // First try real skip buttons cleanly
               tryClickSkipButtons(player, true);
 
-              // Smooth seek to just before the end (strictly bounded to real ad durations <= 180s)
+              // Smooth seek to just before the end (up to 600s) for instant ad finish
               const now = Date.now();
               const dur = video.duration;
-              if (Number.isFinite(dur) && dur > 0.3 && dur <= 180 && video.readyState >= 1) {
-                const target = Math.max(0, dur - 0.08);
-                if (video.currentTime < target - 0.15 && (now - lastSeekAt > 180 || Math.abs(target - lastSeekTarget) > 0.5)) {
+              if (Number.isFinite(dur) && dur > 0.3 && dur <= 600 && video.readyState >= 1) {
+                const target = Math.max(0, dur - 0.04);
+                if (video.currentTime < target - 0.12 && (now - lastSeekAt > 120 || Math.abs(target - lastSeekTarget) > 0.5)) {
                   lastSeekAt = now;
                   lastSeekTarget = target;
                   try {
@@ -2193,7 +2344,9 @@ class AdBlockEngine(
           // Prevent YouTube mobile web from auto-pausing playback during Android PiP transitions
           try {
             const origHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+            const origWebkitHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'webkitHidden');
             const origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+            const origWebkitVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'webkitVisibilityState');
             const origHasFocus = document.hasFocus;
             Object.defineProperty(document, 'hidden', {
               configurable: true,
@@ -2202,11 +2355,25 @@ class AdBlockEngine(
                 return origHiddenDesc && origHiddenDesc.get ? origHiddenDesc.get.call(document) : false;
               }
             });
+            Object.defineProperty(document, 'webkitHidden', {
+              configurable: true,
+              get: function() {
+                if (window.__tlPipActive) return false;
+                return origWebkitHiddenDesc && origWebkitHiddenDesc.get ? origWebkitHiddenDesc.get.call(document) : false;
+              }
+            });
             Object.defineProperty(document, 'visibilityState', {
               configurable: true,
               get: function() {
                 if (window.__tlPipActive) return 'visible';
                 return origVisDesc && origVisDesc.get ? origVisDesc.get.call(document) : 'visible';
+              }
+            });
+            Object.defineProperty(document, 'webkitVisibilityState', {
+              configurable: true,
+              get: function() {
+                if (window.__tlPipActive) return 'visible';
+                return origWebkitVisDesc && origWebkitVisDesc.get ? origWebkitVisDesc.get.call(document) : 'visible';
               }
             });
             Object.defineProperty(document, 'hasFocus', {
@@ -2224,6 +2391,7 @@ class AdBlockEngine(
           };
           document.addEventListener('visibilitychange', blockPipHideEvent, true);
           document.addEventListener('webkitvisibilitychange', blockPipHideEvent, true);
+          document.addEventListener('freeze', blockPipHideEvent, true);
           window.addEventListener('pagehide', blockPipHideEvent, true);
           window.addEventListener('blur', blockPipHideEvent, true);
           window.addEventListener('focusout', blockPipHideEvent, true);
@@ -2554,10 +2722,11 @@ class AdBlockEngine(
     }
 
     /**
-     * Captures active playback state from the main WebView and pauses it immediately
-     * so audio transitions cleanly to the floating in-app mini-player.
+     * Captures active playback state from the main WebView. When [pauseImmediately] is false,
+     * playback keeps running smoothly for zero-gap Watch-to-MiniPlayer audio/video handoff.
      */
-    fun buildPauseAndSnapshotScript(): String {
+    fun buildPauseAndSnapshotScript(pauseImmediately: Boolean = true): String {
+        val pauseFlag = if (pauseImmediately) "true" else "false"
         return """
         (function() {
           const player = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
@@ -2571,8 +2740,10 @@ class AdBlockEngine(
           const isAd = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
           const wasPlaying = !video.paused && !video.ended;
           const ended = !!video.ended;
-          try { video.pause(); } catch (_) {}
-          document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (_) {} });
+          if ($pauseFlag) {
+            try { video.pause(); } catch (_) {}
+            document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (_) {} });
+          }
           return JSON.stringify({
             hasVideo: true,
             playing: wasPlaying,
@@ -2580,6 +2751,48 @@ class AdBlockEngine(
             ended: ended,
             time: isAd ? 0 : Math.floor(time)
           });
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Completes a seamless Watch -> Mini-Player audio handoff by unmuting the warm mini-player
+     * cleanly (while keeping playback active) once main Watch audio is stopped.
+     */
+    fun buildMiniCompleteHandoffScript(syncSeconds: Int = -1): String {
+        val targetSec = syncSeconds
+        return """
+        (function() {
+          window.__tlMiniHandoffMuted = false;
+          const player = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+          const video = (player && (player.querySelector('video.html5-main-video') || player.querySelector('video'))) ||
+            document.querySelector('video.html5-main-video') ||
+            document.querySelector('video');
+          if (!video) return;
+          const syncTarget = $targetSec;
+          if (syncTarget > 1 && Number.isFinite(video.duration) && syncTarget < video.duration - 1) {
+            const cur = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+            if (Math.abs(cur - syncTarget) > 2.2) {
+              try {
+                if (player && typeof player.seekTo === 'function') player.seekTo(syncTarget, true);
+                else video.currentTime = syncTarget;
+              } catch (_) {}
+            }
+          }
+          if (!window.__tlMiniUserMuted && !window.__tlMiniMutedFallback) {
+            try {
+              if (player && typeof player.unMute === 'function') player.unMute();
+              video.muted = false;
+              if (video.volume === 0) video.volume = 1.0;
+            } catch (_) {}
+          }
+          if (video.paused && !window.__tlMiniUserPaused && !video.ended) {
+            try { if (player && typeof player.playVideo === 'function') player.playVideo(); } catch (_) {}
+            try {
+              const p = video.play();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (_) {}
+          }
         })();
         """.trimIndent()
     }
@@ -2608,12 +2821,17 @@ class AdBlockEngine(
             return true;
           } else {
             window.__tlMiniUserPaused = true;
+            window.__tlMiniAllowPause = true;
             try {
               if (player && typeof player.pauseVideo === 'function') player.pauseVideo();
             } catch (_) {}
             if (!video.paused) {
-              try { video.pause(); } catch (_) {}
+              try {
+                if (typeof window.__tlOrigMediaPause === 'function') window.__tlOrigMediaPause.call(video);
+                else video.pause();
+              } catch (_) {}
             }
+            window.__tlMiniAllowPause = false;
             return false;
           }
         })();
@@ -2692,6 +2910,7 @@ class AdBlockEngine(
         return """
         (function() {
           window.__tlPipActive = $flag;
+          window.__tlPipChangedAt = Date.now();
           if ($flag) window.__tlPipUserPaused = false;
           document.documentElement.setAttribute('data-tubelite-pip', '$flag');
           function ensurePipPlaying() {
@@ -2741,10 +2960,15 @@ class AdBlockEngine(
             return true;
           } else {
             window.__tlPipUserPaused = true;
+            window.__tlPipAllowPause = true;
             try { if (p && typeof p.pauseVideo === 'function') p.pauseVideo(); } catch (_) {}
             if (!v.paused) {
-              try { v.pause(); } catch (_) {}
+              try {
+                if (typeof window.__tlOrigMediaPause === 'function') window.__tlOrigMediaPause.call(v);
+                else v.pause();
+              } catch (_) {}
             }
+            window.__tlPipAllowPause = false;
             return false;
           }
         })();
@@ -2912,6 +3136,7 @@ class AdBlockEngine(
         return """
         (function() {
           window.__tlMiniPipActive = $flag;
+          window.__tlMiniPipChangedAt = Date.now();
           function ensureMiniPipPlay() {
             if (window.__tlMiniClosed || window.__tlMiniUserPaused) return;
             const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
@@ -2924,7 +3149,7 @@ class AdBlockEngine(
           }
           if ($flag && !window.__tlMiniUserPaused) {
             ensureMiniPipPlay();
-            [60, 160, 350, 650, 1100, 1700].forEach(ms => {
+            [60, 180, 400, 800].forEach(ms => {
               setTimeout(() => {
                 if (window.__tlMiniPipActive && !window.__tlMiniUserPaused && !window.__tlMiniClosed) {
                   ensureMiniPipPlay();
@@ -2932,7 +3157,7 @@ class AdBlockEngine(
               }, ms);
             });
           } else if (!$flag && !window.__tlMiniUserPaused) {
-            [60, 220, 550].forEach(ms => {
+            [60, 240].forEach(ms => {
               setTimeout(() => {
                 if (!window.__tlMiniPipActive && !window.__tlMiniUserPaused && !window.__tlMiniClosed) {
                   ensureMiniPipPlay();
@@ -2972,11 +3197,16 @@ class AdBlockEngine(
      * so state stays synced cleanly without fighting YouTube, auto-recovers from stalls/buffer
      * gaps with bounded backoff, and reports live play/pause/buffering/mute/progress state.
      */
-    fun buildMiniPlayerInjectionScript(startSeconds: Int, settings: AppSettings): String {
+    fun buildMiniPlayerInjectionScript(
+        startSeconds: Int,
+        settings: AppSettings,
+        startHandoffMuted: Boolean = false
+    ): String {
         val adBlockJsFlag = if (settings.adBlockEnabled) "true" else "false"
         val defaultSpeed = settings.defaultPlaybackSpeed.coerceIn(0.25f, 2.0f)
         val loopJsFlag = if (settings.loopVideoEnabled) "true" else "false"
         val startSec = startSeconds.coerceAtLeast(0)
+        val handoffMutedFlag = if (startHandoffMuted) "true" else "false"
 
         return """
         (function() {
@@ -2984,6 +3214,7 @@ class AdBlockEngine(
           window.__tlMiniSpeed = $defaultSpeed;
           window.__tlMiniLoop = $loopJsFlag;
           window.__tlMiniStartSec = $startSec;
+          window.__tlMiniHandoffMuted = $handoffMutedFlag;
 
           const root = document.documentElement;
           const STYLE_ID = 'tubelite-mini-style';
@@ -3084,12 +3315,15 @@ class AdBlockEngine(
           styleEl.textContent = css;
 
           if (window.__tlMiniInit) {
+            window.__tlMiniMode = true;
+            window.__tlMiniAllowPause = false;
             window.__tlMiniDidSeek = false;
             window.__tlMiniReadySent = false;
             window.__tlMiniUserPaused = false;
             window.__tlMiniUserMuted = false;
             window.__tlMiniMutedFallback = false;
             window.__tlMiniClosed = false;
+            window.__tlMiniPipChangedAt = window.__tlMiniPipChangedAt || 0;
             window.__tlMiniLoadedAt = Date.now();
             window.__tlMiniRecoveryCount = 0;
             window.__tlMiniLastRecoverAt = 0;
@@ -3097,27 +3331,51 @@ class AdBlockEngine(
             return;
           }
           window.__tlMiniInit = true;
+          window.__tlMiniMode = true;
+          window.__tlMiniAllowPause = false;
           window.__tlMiniDidSeek = false;
           window.__tlMiniReadySent = false;
           window.__tlMiniUserPaused = false;
           window.__tlMiniUserMuted = false;
           window.__tlMiniMutedFallback = false;
           window.__tlMiniClosed = false;
-          window.__tlMiniPipActive = false;
+          window.__tlMiniPipActive = !!window.__tlMiniPipActive;
+          window.__tlMiniPipChangedAt = window.__tlMiniPipChangedAt || 0;
           window.__tlMiniLoadedAt = Date.now();
           window.__tlMiniRecoveryCount = 0;
           window.__tlMiniLastRecoverAt = 0;
           window.__tlMiniQualityApplied = false;
 
+          // Fallback pause interception if DOCUMENT_START_SCRIPT wasn't active on older WebView
+          if (!window.__tlMediaPausePatched) {
+            window.__tlMediaPausePatched = true;
+            try {
+              const origPause = HTMLMediaElement.prototype.pause;
+              window.__tlOrigMediaPause = origPause;
+              HTMLMediaElement.prototype.pause = function() {
+                try {
+                  if (window.__tlMiniMode && !window.__tlMiniAllowPause && !window.__tlMiniUserPaused && !window.__tlMiniClosed) {
+                    return undefined;
+                  }
+                } catch (_) {}
+                return origPause.apply(this, arguments);
+              };
+            } catch (_) {}
+          }
+
           // Keep page appearing visible so YouTube never pauses the floating window on Home/PiP
           try {
             Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+            Object.defineProperty(document, 'webkitHidden', { configurable: true, get: () => false });
             Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+            Object.defineProperty(document, 'webkitVisibilityState', { configurable: true, get: () => 'visible' });
             Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true });
           } catch (_) {}
           const stopMiniHide = (e) => { e.stopImmediatePropagation(); };
           document.addEventListener('visibilitychange', stopMiniHide, true);
           document.addEventListener('webkitvisibilitychange', stopMiniHide, true);
+          document.addEventListener('freeze', stopMiniHide, true);
+          window.addEventListener('freeze', stopMiniHide, true);
           window.addEventListener('pagehide', stopMiniHide, true);
           window.addEventListener('blur', stopMiniHide, true);
           window.addEventListener('focusout', stopMiniHide, true);
@@ -3168,14 +3426,16 @@ class AdBlockEngine(
               try {
                 const p = video.play();
                 if (p && typeof p.catch === 'function') {
-                  p.catch(() => {
+                  p.catch((err) => {
                     if (window.__tlMiniClosed || window.__tlMiniUserPaused || window.__tlMiniMutedFallback) return;
-                    window.__tlMiniMutedFallback = true;
-                    try {
-                      video.muted = true;
-                      const p2 = video.play();
-                      if (p2 && typeof p2.catch === 'function') p2.catch(() => {});
-                    } catch (_) {}
+                    if (err && err.name === 'NotAllowedError') {
+                      window.__tlMiniMutedFallback = true;
+                      try {
+                        video.muted = true;
+                        const p2 = video.play();
+                        if (p2 && typeof p2.catch === 'function') p2.catch(() => {});
+                      } catch (_) {}
+                    }
                   });
                 }
               } catch (_) {}
@@ -3229,9 +3489,9 @@ class AdBlockEngine(
               }
               const dur = video.duration;
               const now = Date.now();
-              if (Number.isFinite(dur) && dur > 0.3 && dur <= 180 && video.readyState >= 1) {
-                const target = Math.max(0, dur - 0.08);
-                if (video.currentTime < target - 0.15 && now - lastSeekAt > 180) {
+              if (Number.isFinite(dur) && dur > 0.2 && dur <= 600 && video.readyState >= 1) {
+                const target = Math.max(0, dur - 0.04);
+                if (video.currentTime < target - 0.12 && now - lastSeekAt > 120) {
                   lastSeekAt = now;
                   try { video.currentTime = target; } catch (_) {
                     try { video.playbackRate = 16; } catch (__) {}
@@ -3251,7 +3511,7 @@ class AdBlockEngine(
                 if (Number.isFinite(savedVolume) && savedVolume > 0) video.volume = savedVolume;
                 try { video.playbackRate = window.__tlMiniSpeed || 1.0; } catch (_) {}
               }
-              if (!window.__tlMiniDidSeek && video.readyState >= 2 && Number.isFinite(video.duration) && video.duration > 1) {
+              if (!window.__tlMiniDidSeek && video.readyState >= 1 && Number.isFinite(video.duration) && video.duration > 1) {
                 window.__tlMiniDidSeek = true;
                 pruneHeavyMiniDom();
                 const start = window.__tlMiniStartSec || 0;
@@ -3266,7 +3526,9 @@ class AdBlockEngine(
                 }
                 try { video.playbackRate = window.__tlMiniSpeed || 1.0; } catch (_) {}
                 video.loop = !!window.__tlMiniLoop;
-                if (!window.__tlMiniUserMuted && !window.__tlMiniMutedFallback) {
+                if (window.__tlMiniHandoffMuted) {
+                  try { video.muted = true; } catch (_) {}
+                } else if (!window.__tlMiniUserMuted && !window.__tlMiniMutedFallback) {
                   try {
                     if (player && typeof player.unMute === 'function') player.unMute();
                     if (video.muted) video.muted = false;
@@ -3276,6 +3538,8 @@ class AdBlockEngine(
                 if (video.paused && !window.__tlMiniUserPaused) {
                   playViaController(player, video);
                 }
+              } else if (window.__tlMiniHandoffMuted && !video.muted) {
+                try { video.muted = true; } catch (_) {}
               }
 
               // Track smooth progress & auto-recover from unintended pauses or stalls without flickering
@@ -3290,7 +3554,7 @@ class AdBlockEngine(
                 if (video.readyState < 3 || (!video.paused && now - lastAdvanceAt > 1800)) {
                   isBuffering = true;
                 }
-                if (video.paused && (now - window.__tlMiniLastRecoverAt > 320)) {
+                if (video.paused && (now - window.__tlMiniLastRecoverAt > 240)) {
                   window.__tlMiniLastRecoverAt = now;
                   window.__tlMiniRecoveryCount++;
                   playViaController(player, video);
@@ -3319,12 +3583,17 @@ class AdBlockEngine(
             const { video } = getPlayerAndVideo();
             if (!video || !window.TubeLiteMiniBridge) return;
             const rawPlaying = !video.paused && !video.ended && !adWasShowing;
-            const isPlaying = (video.seeking && lastReportedPlaying !== null) ? lastReportedPlaying : rawPlaying;
+            const inPipWindow = window.__tlMiniPipActive || (Date.now() - (window.__tlMiniPipChangedAt || 0) < 2500);
+            const suppressTransientPause = !window.__tlMiniUserPaused && inPipWindow && !video.ended && lastReportedPlaying === true;
+            const isPlaying = (video.seeking && lastReportedPlaying !== null)
+              ? lastReportedPlaying
+              : (rawPlaying ? true : (suppressTransientPause ? true : false));
             lastReportedPlaying = isPlaying;
             const cur = Number.isFinite(video.currentTime) ? video.currentTime : 0;
             const dur = Number.isFinite(video.duration) ? video.duration : 0;
             const buffering = !adWasShowing && !window.__tlMiniUserPaused && !video.ended && (isBuffering || video.readyState < 2);
-            window.TubeLiteMiniBridge.reportState(isPlaying, cur, dur, buffering, !!video.muted);
+            const isMutedUi = window.__tlMiniHandoffMuted ? false : !!video.muted;
+            window.TubeLiteMiniBridge.reportState(isPlaying, cur, dur, buffering, isMutedUi);
             if (!window.__tlMiniReadySent && rawPlaying && video.readyState >= 2) {
               window.__tlMiniReadySent = true;
               window.TubeLiteMiniBridge.notifyVideoReady();
@@ -3334,7 +3603,7 @@ class AdBlockEngine(
           document.addEventListener('loadedmetadata', () => { handleMiniAds(); reportMiniState(); }, true);
           document.addEventListener('loadeddata', () => { handleMiniAds(); reportMiniState(); }, true);
           document.addEventListener('canplay', () => { isBuffering = false; handleMiniAds(); reportMiniState(); }, true);
-          document.addEventListener('playing', () => { isBuffering = false; lastAdvanceAt = Date.now(); reportMiniState(); }, true);
+          document.addEventListener('playing', () => { isBuffering = false; lastAdvanceAt = Date.now(); handleMiniAds(); reportMiniState(); }, true);
           document.addEventListener('waiting', () => { isBuffering = true; reportMiniState(); }, true);
           document.addEventListener('stalled', () => { isBuffering = true; handleMiniAds(); reportMiniState(); }, true);
           document.addEventListener('play', () => { handleMiniAds(); reportMiniState(); }, true);
@@ -3344,7 +3613,7 @@ class AdBlockEngine(
               return;
             }
             const now = Date.now();
-            if (now - window.__tlMiniLastRecoverAt > 260) {
+            if (now - window.__tlMiniLastRecoverAt > 200) {
               window.__tlMiniLastRecoverAt = now;
               window.__tlMiniRecoveryCount++;
               setTimeout(() => {
@@ -3353,7 +3622,7 @@ class AdBlockEngine(
                 if (video && video.paused && !video.ended) {
                   playViaController(player, video);
                 }
-              }, 110);
+              }, 45);
             }
             reportMiniState();
           }, true);
@@ -3366,9 +3635,9 @@ class AdBlockEngine(
             if (window.__tlMiniClosed || location.href === 'about:blank') return;
             handleMiniAds();
             reportMiniState();
-          }, 380);
+          }, 260);
 
-          [0, 50, 150, 320].forEach(ms => {
+          [0, 35, 95, 200].forEach(ms => {
             setTimeout(() => {
               if (!window.__tlMiniClosed && location.href !== 'about:blank') {
                 handleMiniAds();

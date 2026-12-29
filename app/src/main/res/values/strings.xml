@@ -236,4 +236,9 @@
     <string name="zoom_badge_original">Original • 1.0×</string>
     <string name="zoom_badge_fill">Zoomed to fill • %1$.2f×</string>
     <string name="zoom_badge_scale">Zoom %1$.2f×</string>
+
+    <!-- Landscape Brightness & Volume Gestures -->
+    <string name="cd_gesture_brightness">Screen brightness</string>
+    <string name="cd_gesture_volume">Media volume</string>
+    <string name="gesture_percent_value">%1$d%%</string>
 </resources>

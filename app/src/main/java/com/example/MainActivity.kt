@@ -61,6 +61,7 @@ import com.example.databinding.ActivityMainBinding
 import com.example.ui.download.DownloadQualityBottomSheet
 import com.example.ui.library.LibraryFragment
 import com.example.ui.miniplayer.MiniPlayerController
+import com.example.ui.player.LandscapeGestureController
 import com.example.ui.player.LandscapeZoomController
 import com.example.ui.player.ZoomableFrameLayout
 import com.example.ui.search.SearchSuggestionAdapter
@@ -104,8 +105,13 @@ class MainActivity :
     private var isSearchOverlayVisible = false
     private var isVideoPlaying = false
     private lateinit var landscapeZoomController: LandscapeZoomController
+    private lateinit var landscapeGestureController: LandscapeGestureController
     private var isMiniPlayerPlaying = false
     private var enteringPipMode = false
+    private var isMainWatchHandoffActive = false
+    private var handoffSnapshotSec = 0
+    private var handoffStartedAtMs = 0L
+    private val handoffSafetyRunnable = Runnable { finishWatchToMiniHandoff() }
     private var suppressMiniAutoCloseUntilMs: Long = 0L
     private var suppressLandscapeWatchUntilMs: Long = 0L
     private var isSwipeAllowedFromJs = true
@@ -114,6 +120,7 @@ class MainActivity :
     private var isWebViewAlive = false
     private var hasInjectedCurrentLoad = false
     private var wasMiniActiveForBridge = false
+    private var lastPipParamsSignature: String? = null
 
     private var currentVideoUrl: String = YoutubeUrlHelper.HOME_URL
     private var currentVideoTitle: String = ""
@@ -460,6 +467,9 @@ class MainActivity :
                         )
                     )
                 }
+                if (isMainWatchHandoffActive && !YoutubeUrlHelper.isWatchableVideoUrl(url)) {
+                    finishWatchToMiniHandoff()
+                }
                 if (::miniPlayerController.isInitialized && miniPlayerController.isActive) {
                     safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
                 }
@@ -555,10 +565,10 @@ class MainActivity :
                 }
                 binding.pageProgressBar.isVisible = newProgress in 1..99
                 binding.pageProgressBar.setProgressCompat(newProgress, true)
-                if (newProgress >= 35) {
+                if (newProgress >= 30) {
                     dismissSplash()
                 }
-                if (newProgress >= 20 && !hasInjectedCurrentLoad) {
+                if (newProgress >= 12 && !hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
                     injectAdBlockAndCleanup()
                 }
@@ -643,6 +653,12 @@ class MainActivity :
         )
         landscapeZoomController.setup()
 
+        landscapeGestureController = LandscapeGestureController(
+            context = this,
+            window = window,
+            binding = binding.landscapeGestureHud
+        )
+
         val touchListener = object : ZoomableFrameLayout.Listener {
             override fun onZoomSurfaceTouched() {
                 landscapeZoomController.onSurfaceTouched()
@@ -658,6 +674,26 @@ class MainActivity :
 
             override fun onGestureEnd() {
                 landscapeZoomController.onGestureEnd()
+            }
+
+            override fun onBrightnessGestureStart() {
+                landscapeGestureController.beginBrightnessGesture()
+            }
+
+            override fun onBrightnessGestureDelta(deltaNorm: Float) {
+                landscapeGestureController.adjustBrightnessBy(deltaNorm)
+            }
+
+            override fun onVolumeGestureStart() {
+                landscapeGestureController.beginVolumeGesture()
+            }
+
+            override fun onVolumeGestureDelta(deltaNorm: Float) {
+                landscapeGestureController.adjustVolumeBy(deltaNorm)
+            }
+
+            override fun onMediaGestureEnd() {
+                landscapeGestureController.onGestureEnd()
             }
         }
         binding.fullscreenContainer.listener = touchListener
@@ -720,15 +756,24 @@ class MainActivity :
             onStateChanged = { active, playing ->
                 val activeChanged = active != wasMiniActiveForBridge
                 val playingChanged = isMiniPlayerPlaying != playing
+                if (!active) {
+                    isMainWatchHandoffActive = false
+                    mainHandler.removeCallbacks(handoffSafetyRunnable)
+                }
                 if (activeChanged) {
                     wasMiniActiveForBridge = active
-                    safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(active))
+                    if (!active || !isMainWatchHandoffActive) {
+                        safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(active))
+                    }
                 }
                 if (playingChanged || activeChanged) {
                     isMiniPlayerPlaying = playing
                     updateKeepScreenOnFlag()
                     updateSystemPipParams()
                 }
+            },
+            onHandoffVideoReady = {
+                finishWatchToMiniHandoff()
             }
         )
         miniPlayerController.setup()
@@ -753,7 +798,10 @@ class MainActivity :
         val wasPlayingHint = isVideoPlaying
 
         runCatching {
-            binding.webView.evaluateJavascript(adBlockEngine.buildPauseAndSnapshotScript()) { raw ->
+            // Read current playback position WITHOUT pausing main video so audio stays continuous during handoff
+            binding.webView.evaluateJavascript(
+                adBlockEngine.buildPauseAndSnapshotScript(pauseImmediately = false)
+            ) { raw ->
                 if (isFinishing || isDestroyed) return@evaluateJavascript
                 var shouldMinimize = wasPlayingHint
                 var startSec = 0
@@ -780,10 +828,16 @@ class MainActivity :
                 if (shouldMinimize && YoutubeUrlHelper.isWatchableVideoUrl(watchUrl)) {
                     suppressMiniAutoCloseUntilMs = System.currentTimeMillis() + 1500L
                     isVideoPlaying = false
+                    isMainWatchHandoffActive = true
+                    handoffSnapshotSec = startSec
+                    handoffStartedAtMs = System.currentTimeMillis()
+                    mainHandler.removeCallbacks(handoffSafetyRunnable)
+                    mainHandler.postDelayed(handoffSafetyRunnable, 1400L)
                     updateSystemPipParams()
                     miniPlayerController.show(
                         videoUrl = watchUrl,
-                        startSeconds = startSec
+                        startSeconds = startSec,
+                        startHandoffMuted = true
                     )
                 }
                 afterNavigate()
@@ -791,6 +845,18 @@ class MainActivity :
         }.onFailure {
             afterNavigate()
         }
+    }
+
+    private fun finishWatchToMiniHandoff() {
+        if (!isMainWatchHandoffActive) return
+        isMainWatchHandoffActive = false
+        mainHandler.removeCallbacks(handoffSafetyRunnable)
+        val elapsedSec = ((System.currentTimeMillis() - handoffStartedAtMs) / 1000L).toInt().coerceIn(0, 4)
+        val syncSec = if (handoffSnapshotSec > 0) handoffSnapshotSec + elapsedSec else -1
+        if (::miniPlayerController.isInitialized && miniPlayerController.isActive) {
+            miniPlayerController.completeHandoff(syncSeconds = syncSec)
+        }
+        safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
     }
 
     private fun setupTopHeader() {
@@ -1153,6 +1219,10 @@ class MainActivity :
         val route = YoutubeUrlHelper.detectRoute(url)
         val isWatchable = YoutubeUrlHelper.isWatchableVideoUrl(url)
 
+        if (isMainWatchHandoffActive && route != AppRoute.WATCH) {
+            finishWatchToMiniHandoff()
+        }
+
         // Close mini-player automatically if the user starts watching a new video or Shorts
         if (::miniPlayerController.isInitialized &&
             miniPlayerController.isActive &&
@@ -1503,12 +1573,17 @@ class MainActivity :
         val allowFullscreenZoom = isFullscreen && !inPip
         val allowWatchZoom = isLandscapeWatch && !isFullscreen && !inPip
         binding.fullscreenContainer.zoomEnabled = allowFullscreenZoom
+        binding.fullscreenContainer.landscapeGesturesEnabled = allowFullscreenZoom
         binding.watchZoomContainer.zoomEnabled = allowWatchZoom
+        binding.watchZoomContainer.landscapeGesturesEnabled = allowWatchZoom
 
         if (allowFullscreenZoom || allowWatchZoom) {
             landscapeZoomController.activate(showHudImmediately = showHudImmediately)
         } else if (!isFullscreen && !isLandscapeWatch || inPip) {
             landscapeZoomController.deactivate(resetZoom = true)
+            if (::landscapeGestureController.isInitialized) {
+                landscapeGestureController.resetBrightnessOverrideOnPortrait()
+            }
         }
     }
 
@@ -1517,10 +1592,12 @@ class MainActivity :
         val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
         val keepAliveForPip = isInPipModeSafe() || enteringPipMode || shouldAutoEnterSystemPip()
         if (keepAliveForPip) {
-            if (miniActive) {
-                miniPlayerController.notifyEnteringPip()
-            } else if (isWebViewAlive) {
+            if (!miniActive && isWebViewAlive) {
+                binding.webView.setKeepPlayingInBackground(true)
+                binding.webView.onResume()
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
+            } else if (miniActive && isWebViewAlive && !isMainWatchHandoffActive) {
+                binding.webView.onPause()
             }
         } else if (isWebViewAlive) {
             binding.webView.onPause()
@@ -1626,6 +1703,12 @@ class MainActivity :
 
     private fun updateSystemPipParams() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isFinishing && !isDestroyed) {
+            val miniActive = ::miniPlayerController.isInitialized && miniPlayerController.isActive
+            val activePlaying = if (miniActive) miniPlayerController.isPlaying else isVideoPlaying
+            val autoEnter = shouldAutoEnterSystemPip()
+            val sig = "$autoEnter|$activePlaying|$miniActive|${isInPipModeSafe()}"
+            if (sig == lastPipParamsSignature) return
+            lastPipParamsSignature = sig
             buildSystemPipParams()?.let { params ->
                 runCatching { setPictureInPictureParams(params) }
             }
@@ -1639,6 +1722,7 @@ class MainActivity :
             if (miniActive) {
                 miniPlayerController.notifyEnteringPip()
             } else {
+                if (isWebViewAlive) binding.webView.setKeepPlayingInBackground(true)
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
             }
             enterPipModeIfSupported()
@@ -1692,14 +1776,17 @@ class MainActivity :
             } else {
                 binding.swipeRefreshLayout.isVisible = !isFullscreen
                 if (isWebViewAlive) {
+                    binding.webView.setKeepPlayingInBackground(true)
                     binding.webView.onResume()
                 }
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
             }
             updateSystemPipParams()
         } else {
-            safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
-            if (miniActive) {
+            if (!miniActive) {
+                if (isWebViewAlive) binding.webView.setKeepPlayingInBackground(false)
+                safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
+            } else {
                 miniPlayerController.setSystemPipMode(false)
             }
             binding.libraryContainer.isVisible = isLibraryVisible
@@ -2078,6 +2165,7 @@ class MainActivity :
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(splashFallbackRunnable)
+        mainHandler.removeCallbacks(handoffSafetyRunnable)
         if (isPipReceiverRegistered) {
             isPipReceiverRegistered = false
             runCatching { unregisterReceiver(pipActionReceiver) }
@@ -2088,6 +2176,9 @@ class MainActivity :
         networkCallback = null
         if (::landscapeZoomController.isInitialized) {
             landscapeZoomController.deactivate(resetZoom = false)
+        }
+        if (::landscapeGestureController.isInitialized) {
+            landscapeGestureController.release()
         }
         if (::miniPlayerController.isInitialized) {
             miniPlayerController.destroy()

@@ -191,7 +191,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
-            <WebView
+            <com.example.ui.player.KeepAliveWebView
                 android:id="@+id/webView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
@@ -324,6 +324,18 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
         android:elevation="28dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Minimal transient pill shown only during invisible landscape brightness/volume swipes -->
+    <include
+        android:id="@+id/landscapeGestureHud"
+        layout="@layout/layout_landscape_gesture_hud"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:elevation="29dp"
+        app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />

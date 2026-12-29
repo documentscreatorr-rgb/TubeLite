@@ -25,7 +25,7 @@
         android:clipToPadding="true">
 
         <!-- Always visible at alpha=1 so Chromium HWUI never throttles video frame rendering -->
-        <WebView
+        <com.example.ui.player.KeepAliveWebView
             android:id="@+id/miniPlayerWebView"
             android:layout_width="320dp"
             android:layout_height="180dp"

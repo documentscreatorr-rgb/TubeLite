@@ -45,7 +45,8 @@ class MiniPlayerController(
     private val isDarkMode: () -> Boolean,
     private val onExpandVideo: (url: String, startSeconds: Int) -> Unit,
     private val onSaveProgress: (url: String, positionSec: Int, durationSec: Int) -> Unit,
-    private val onStateChanged: (isActive: Boolean, isPlaying: Boolean) -> Unit
+    private val onStateChanged: (isActive: Boolean, isPlaying: Boolean) -> Unit,
+    private val onHandoffVideoReady: (() -> Unit)? = null
 ) : MiniPlayerBridge.Listener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -63,9 +64,11 @@ class MiniPlayerController(
     private var isBuffering = false
     private var controlsVisible = false
     private var userPaused = false
+    private var pendingHandoffMuted = false
     private var hasInjectedMiniLoad = false
     private var activeSessionId: Long = 0L
     private var lastProgressSaveAtMs: Long = 0L
+    private var lastNotifyPipAtMs: Long = 0L
 
     var isActive: Boolean = false
         private set
@@ -141,6 +144,10 @@ class MiniPlayerController(
 
     fun notifyEnteringPip() {
         if (!isActive || !isWebViewAlive || userPaused) return
+        val now = System.currentTimeMillis()
+        if (now - lastNotifyPipAtMs < 300L) return
+        lastNotifyPipAtMs = now
+        binding.miniPlayerWebView.setKeepPlayingInBackground(true)
         binding.miniPlayerWebView.onResume()
         runCatching {
             binding.miniPlayerWebView.evaluateJavascript(
@@ -270,7 +277,7 @@ class MiniPlayerController(
                 if (!isActive || !isWebViewAlive) return
                 val currentUrl = view?.url
                 if (currentUrl.isNullOrBlank() || currentUrl == "about:blank") return
-                if (newProgress >= 15 && !hasInjectedMiniLoad) {
+                if (newProgress >= 10 && !hasInjectedMiniLoad) {
                     hasInjectedMiniLoad = true
                     injectMiniScript()
                 }
@@ -435,7 +442,7 @@ class MiniPlayerController(
         mainHandler.postDelayed(autoHideControlsRunnable, 3000L)
     }
 
-    fun show(videoUrl: String, startSeconds: Int) {
+    fun show(videoUrl: String, startSeconds: Int, startHandoffMuted: Boolean = false) {
         if (activity.isFinishing || activity.isDestroyed) return
         val videoId = YoutubeUrlHelper.extractVideoId(videoUrl) ?: return
         ensureWebViewConfigured()
@@ -443,6 +450,7 @@ class MiniPlayerController(
 
         activeSessionId++
         hasInjectedMiniLoad = false
+        pendingHandoffMuted = startHandoffMuted
         activeVideoId = videoId
         activeVideoUrl = watchUrl
         pendingStartSeconds = startSeconds.coerceAtLeast(0)
@@ -453,6 +461,16 @@ class MiniPlayerController(
         isMuted = false
         isBuffering = true
         isActive = true
+
+        // Keep renderer priority important and start fetching immediately before card animation
+        binding.miniPlayerWebView.setKeepPlayingInBackground(true)
+        binding.miniPlayerWebView.onResume()
+        val loadUrl = if (pendingStartSeconds > 1) {
+            "$watchUrl&t=${pendingStartSeconds}s"
+        } else {
+            watchUrl
+        }
+        binding.miniPlayerWebView.loadUrl(loadUrl)
 
         applyFloatingCardLayout()
         binding.miniPlayerProgress.progress = 0
@@ -486,18 +504,22 @@ class MiniPlayerController(
                 .scaleY(1f)
                 .alpha(1f)
                 .setInterpolator(DecelerateInterpolator())
-                .setDuration(200L)
+                .setDuration(160L)
                 .start()
         }
 
-        binding.miniPlayerWebView.onResume()
-        val loadUrl = if (pendingStartSeconds > 1) {
-            "$watchUrl&t=${pendingStartSeconds}s"
-        } else {
-            watchUrl
-        }
-        binding.miniPlayerWebView.loadUrl(loadUrl)
         onStateChanged(true, true)
+    }
+
+    fun completeHandoff(syncSeconds: Int = -1) {
+        pendingHandoffMuted = false
+        if (!isActive || !isWebViewAlive) return
+        runCatching {
+            binding.miniPlayerWebView.evaluateJavascript(
+                adBlockEngine.buildMiniCompleteHandoffScript(syncSeconds),
+                null
+            )
+        }
     }
 
     fun expand() {
@@ -519,6 +541,7 @@ class MiniPlayerController(
         val wasActive = isActive
         activeSessionId++
         hasInjectedMiniLoad = false
+        pendingHandoffMuted = false
         isActive = false
         isPlaying = false
         isInSystemPip = false
@@ -535,17 +558,24 @@ class MiniPlayerController(
         applyFloatingCardLayout()
 
         if (isWebViewAlive) {
+            binding.miniPlayerWebView.setKeepPlayingInBackground(false)
             runCatching {
                 binding.miniPlayerWebView.evaluateJavascript(
                     """
                     window.__tlMiniClosed = true;
+                    window.__tlMiniAllowPause = true;
                     window.__tlMiniUserPaused = true;
                     if (window.__tlMiniInterval) {
                       clearInterval(window.__tlMiniInterval);
                       window.__tlMiniInterval = null;
                     }
                     document.querySelectorAll('video').forEach(v => {
-                      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {}
+                      try {
+                        if (typeof window.__tlOrigMediaPause === 'function') window.__tlOrigMediaPause.call(v);
+                        else v.pause();
+                        v.removeAttribute('src');
+                        v.load();
+                      } catch (_) {}
                     });
                     """.trimIndent(),
                     null
@@ -794,6 +824,7 @@ class MiniPlayerController(
         if (isActive) saveCurrentProgress(force = true)
         if (isWebViewAlive) {
             isWebViewAlive = false
+            binding.miniPlayerWebView.setKeepPlayingInBackground(false)
             runCatching {
                 binding.miniPlayerWebView.apply {
                     stopLoading()
@@ -816,7 +847,8 @@ class MiniPlayerController(
     private fun injectMiniScript() {
         val script = adBlockEngine.buildMiniPlayerInjectionScript(
             startSeconds = pendingStartSeconds,
-            settings = repository.appSettings.value
+            settings = repository.appSettings.value,
+            startHandoffMuted = pendingHandoffMuted
         )
         runCatching { binding.miniPlayerWebView.evaluateJavascript(script, null) }
     }
@@ -909,10 +941,11 @@ class MiniPlayerController(
         if (!isActive) return
         isBuffering = false
         updateBufferingUi()
+        onHandoffVideoReady?.invoke()
         if (binding.ivMiniThumbnail.isVisible) {
             binding.ivMiniThumbnail.animate()
                 .alpha(0f)
-                .setDuration(180L)
+                .setDuration(85L)
                 .withEndAction {
                     binding.ivMiniThumbnail.isVisible = false
                     binding.ivMiniThumbnail.alpha = 1f
