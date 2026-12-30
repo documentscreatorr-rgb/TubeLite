@@ -1222,6 +1222,152 @@ class AdBlockEngine(
               opacity: 1 !important;
               visibility: visible !important;
             }
+
+            /* TubeLite Blue & Translucent Blue YouTube Web & Player Theme */
+            :root,
+            html,
+            body,
+            ytm-app,
+            #movie_player {
+              --yt-spec-brand-background-solid: #0D6EFD !important;
+              --yt-spec-brand-button-background: #0D6EFD !important;
+              --yt-spec-static-brand-red: #0D6EFD !important;
+              --yt-spec-brand-icon-active: #0D6EFD !important;
+              --yt-spec-red-indicator: #0D6EFD !important;
+              --yt-spec-themed-blue: #0D6EFD !important;
+              --yt-spec-call-to-action: #389BFF !important;
+              --yt-live-chat-sponsor-color: #0D6EFD !important;
+            }
+
+            /* Recolor red YouTube inline SVG logos, icons, and badges to vivid Blue */
+            svg [fill="#ff0000" i],
+            svg [fill="#f00" i],
+            svg [fill="#ff0033" i],
+            svg [fill="#cc0000" i],
+            svg [fill="#e62117" i],
+            svg [fill="red" i],
+            svg [stop-color="#ff0000" i],
+            svg [stop-color="#ff0033" i],
+            svg [style*="#ff0000" i],
+            svg [style*="#ff0033" i],
+            svg [style*="rgb(255, 0, 0)" i],
+            svg [style*="rgb(255, 0, 51)" i],
+            ytm-feed-nudge-renderer svg [fill*="f00" i],
+            feed-nudge-view-model svg [fill*="f00" i],
+            .ytp-large-play-button-bg,
+            .ytp-swatch-color,
+            .ytp-swatch-background-color {
+              fill: #0D6EFD !important;
+            }
+
+            /* Shift red YouTube raster/data-URI nudge & logo images cleanly to vivid Blue (preserves white triangle) */
+            ytm-feed-nudge-renderer img,
+            feed-nudge-view-model img,
+            .feed-nudge img,
+            ytm-empty-state-renderer img,
+            ytm-search-nudge-renderer img,
+            [class*="nudge" i] img[src*="youtube" i],
+            [class*="nudge" i] img[src*="yt_" i],
+            [class*="nudge" i] img[src*="logo" i],
+            [class*="nudge" i] img[src^="data:image/svg"],
+            img[src*="youtube_logo" i],
+            img[src*="yt_logo" i],
+            img[src*="promos/growth/yt" i] {
+              filter: hue-rotate(218deg) saturate(1.18) !important;
+            }
+
+            /* Player scrubber, played progress bar, loaded buffer & playhead dot in Blue / Translucent Blue */
+            #movie_player .ytp-play-progress,
+            #movie_player .ytp-swatch-background-color,
+            .ytm-progress-bar-played,
+            .progress-bar-played,
+            .yt-spec-progress-bar__fill,
+            .ytProgressBarLineProgressBarPlayed,
+            [class*="progress-bar-played" i],
+            [class*="ProgressBarPlayed" i],
+            .resume-playback-progress-bar,
+            ytm-thumbnail-overlay-resume-playback-renderer .resume-playback-progress-bar,
+            ytm-thumbnail-overlay-resume-playback-renderer > div,
+            #progress.ytd-thumbnail-overlay-resume-playback-renderer {
+              background: linear-gradient(90deg, #0D6EFD 0%, #389BFF 100%) !important;
+              background-color: #0D6EFD !important;
+            }
+
+            #movie_player .ytp-load-progress,
+            .ytm-progress-bar-loaded,
+            .progress-bar-loaded,
+            .ytProgressBarLineProgressBarLoaded,
+            [class*="progress-bar-loaded" i],
+            [class*="ProgressBarLoaded" i] {
+              background: rgba(77, 163, 255, 0.36) !important;
+              background-color: rgba(77, 163, 255, 0.36) !important;
+            }
+
+            #movie_player .ytp-progress-list,
+            .ytm-progress-bar-line,
+            .progress-bar-line,
+            .ytProgressBarLineProgressBarLine {
+              background: rgba(77, 163, 255, 0.18) !important;
+            }
+
+            #movie_player .ytp-scrubber-button,
+            #movie_player .ytp-scrubber-pull-indicator,
+            .ytm-progress-bar-playhead-dot,
+            .progress-bar-playhead-dot,
+            .ytProgressBarPlayheadProgressBarPlayheadDot,
+            [class*="playhead-dot" i],
+            [class*="PlayheadDot" i] {
+              background: #4DA3FF !important;
+              background-color: #4DA3FF !important;
+              border: 2px solid #FFFFFF !important;
+              box-shadow: 0 0 0 4px rgba(13, 110, 253, 0.38) !important;
+            }
+
+            /* Player overlay controllers & translucent blue glass buttons */
+            #movie_player .ytp-gradient-bottom,
+            ytm-custom-control .player-controls-background,
+            .player-controls-background-container {
+              background: linear-gradient(to top, rgba(7, 20, 48, 0.78) 0%, rgba(10, 32, 74, 0.28) 55%, transparent 100%) !important;
+            }
+
+            ytm-custom-control .player-controls-middle button,
+            ytm-custom-control .player-control-play-pause-icon,
+            ytm-custom-control .player-controls-middle .icon-button,
+            #movie_player .ytp-large-play-button,
+            #movie_player .ytp-play-button {
+              background-color: rgba(13, 110, 253, 0.28) !important;
+              border: 1px solid rgba(96, 165, 250, 0.42) !important;
+              border-radius: 999px !important;
+              color: #EAF2FF !important;
+            }
+
+            ytm-custom-control .player-controls-top button,
+            ytm-custom-control .player-controls-bottom button,
+            ytm-custom-control .time-display,
+            .player-controls-overlay .yt-spec-button-shape-next--tonal,
+            .player-controls-overlay .yt-spec-button-shape-next--overlay,
+            yt-player-controls-overlay button.yt-spec-button-shape-next {
+              background-color: rgba(13, 110, 253, 0.22) !important;
+              border-color: rgba(96, 165, 250, 0.32) !important;
+              color: #EAF2FF !important;
+            }
+
+            #movie_player .ytp-autonav-toggle-button[aria-checked="true"]::after,
+            button[aria-label*="Autoplay" i][aria-checked="true"],
+            [class*="autonav" i][aria-checked="true"],
+            .ytp-menuitem[aria-checked="true"] .ytp-menuitem-toggle-checkbox,
+            tp-yt-paper-toggle-button[checked] .toggle-button {
+              background-color: #0D6EFD !important;
+            }
+
+            /* Live badges & active channel/subscribe indicators */
+            ytm-thumbnail-overlay-time-status-renderer[overlay-style="LIVE"],
+            .badge-style-type-live-now,
+            .badge-style-type-live-now-alternate,
+            [data-style="STYLE_HOME_FILTER_RED"] {
+              background-color: #0D6EFD !important;
+              color: #FFFFFF !important;
+            }
           `;
 
           let styleEl = document.getElementById(STYLE_ID);
@@ -2515,6 +2661,113 @@ class AdBlockEngine(
             return false;
           };
 
+          function isBrandRedColor(raw) {
+            if (!raw || typeof raw !== 'string') return false;
+            const c = raw.trim().toLowerCase();
+            if (!c || c === 'none' || c === 'transparent' || c === 'currentcolor') return false;
+            if (c === 'red' || c === '#f00' || c === '#ff0000' || c === '#ff0033' || c === '#f03' ||
+                c === '#cc0000' || c === '#c00' || c === '#e62117' || c === '#ff4e45' || c === '#ff1a47') {
+              return true;
+            }
+            const m = c.match(/^rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)/);
+            if (m) {
+              const r = parseInt(m[1], 10);
+              const g = parseInt(m[2], 10);
+              const b = parseInt(m[3], 10);
+              return r >= 195 && g <= 65 && b <= 85;
+            }
+            return false;
+          }
+
+          function recolorYouTubeRedToBlue() {
+            try {
+              const BLUE_PRIMARY = '#0D6EFD';
+              const BLUE_FILTER = 'hue-rotate(218deg) saturate(1.18)';
+              const svgNodes = queryAllDeep(
+                document,
+                'svg, svg g, svg path, svg rect, svg circle, svg polygon, svg ellipse, svg use, svg stop'
+              );
+              for (let i = 0; i < svgNodes.length; i++) {
+                const el = svgNodes[i];
+                if (el.dataset && el.dataset.tlBlueDone === '1') continue;
+                const fillAttr = el.getAttribute && el.getAttribute('fill');
+                const strokeAttr = el.getAttribute && el.getAttribute('stroke');
+                const stopAttr = el.getAttribute && el.getAttribute('stop-color');
+                const inlineFill = el.style ? el.style.fill : '';
+                const inlineStop = el.style ? el.style.stopColor : '';
+                const inlineColor = el.style ? el.style.color : '';
+                let computed = null;
+                try { computed = window.getComputedStyle(el); } catch (_) {}
+                const compFill = computed ? computed.fill : '';
+                const compStroke = computed ? computed.stroke : '';
+                const compStop = computed ? computed.stopColor : '';
+                const compColor = computed ? computed.color : '';
+
+                let changed = false;
+                if (isBrandRedColor(fillAttr) || isBrandRedColor(inlineFill) || isBrandRedColor(compFill)) {
+                  if (el.setAttribute && fillAttr) el.setAttribute('fill', BLUE_PRIMARY);
+                  if (el.style) el.style.setProperty('fill', BLUE_PRIMARY, 'important');
+                  changed = true;
+                }
+                if (isBrandRedColor(strokeAttr) || isBrandRedColor(compStroke)) {
+                  if (el.setAttribute && strokeAttr) el.setAttribute('stroke', BLUE_PRIMARY);
+                  if (el.style) el.style.setProperty('stroke', BLUE_PRIMARY, 'important');
+                  changed = true;
+                }
+                if (isBrandRedColor(stopAttr) || isBrandRedColor(inlineStop) || isBrandRedColor(compStop)) {
+                  if (el.setAttribute && stopAttr) el.setAttribute('stop-color', BLUE_PRIMARY);
+                  if (el.style) el.style.setProperty('stop-color', BLUE_PRIMARY, 'important');
+                  changed = true;
+                }
+                if (isBrandRedColor(inlineColor) || isBrandRedColor(compColor)) {
+                  if (el.style) el.style.setProperty('color', BLUE_PRIMARY, 'important');
+                  changed = true;
+                }
+                if (changed && el.dataset) {
+                  el.dataset.tlBlueDone = '1';
+                }
+              }
+
+              // Recolor red YouTube logo/nudge <img> or background-image elements (e.g. home search nudge icon)
+              const nudgeMedia = queryAllDeep(
+                document,
+                'ytm-feed-nudge-renderer img, feed-nudge-view-model img, .feed-nudge img, ytm-empty-state-renderer img, ytm-search-nudge-renderer img, [class*="nudge" i] img, yt-icon img, c3-icon img, img[src*="youtube" i], img[src*="yt_logo" i], img[src^="data:image/svg"]'
+              );
+              for (let i = 0; i < nudgeMedia.length; i++) {
+                const img = nudgeMedia[i];
+                const src = ((img.getAttribute && img.getAttribute('src')) || '').toLowerCase();
+                const inNudge = !!(img.closest && img.closest('ytm-feed-nudge-renderer, feed-nudge-view-model, .feed-nudge, ytm-empty-state-renderer, ytm-search-nudge-renderer, [class*="nudge" i]'));
+                const isLogoAsset = inNudge || src.includes('youtube_logo') || src.includes('yt_logo') || src.includes('logo') || src.includes('promos/growth/yt') ||
+                  (src.startsWith('data:image/svg') && (src.includes('f00') || src.includes('ff00') || src.includes('255,0') || src.includes('255%2c0')));
+                if (isLogoAsset && img.style && img.dataset.tlBlueImg !== '1') {
+                  img.style.setProperty('filter', BLUE_FILTER, 'important');
+                  img.dataset.tlBlueImg = '1';
+                }
+              }
+
+              // Handle any CSS background-image logo or inline red background inside nudges / player bars
+              const bgTargets = queryAllDeep(
+                document,
+                'ytm-feed-nudge-renderer [style], feed-nudge-view-model [style], [class*="nudge" i] [style], .ytp-play-progress, .ytp-scrubber-button, .ytm-progress-bar-played, .progress-bar-played, .ytProgressBarLineProgressBarPlayed, .ytProgressBarPlayheadProgressBarPlayheadDot, .resume-playback-progress-bar'
+              );
+              for (let i = 0; i < bgTargets.length; i++) {
+                const el = bgTargets[i];
+                if (!el.style) continue;
+                let compBg = '';
+                try { compBg = window.getComputedStyle(el).backgroundColor || ''; } catch (_) {}
+                if (isBrandRedColor(el.style.backgroundColor) || isBrandRedColor(compBg) ||
+                    (el.style.background && el.style.background.indexOf('#0D6EFD') === -1 && /rgb\(\s*255\s*,\s*0\s*,|#f00|#ff00/i.test(el.style.background))) {
+                  el.style.setProperty('background-color', BLUE_PRIMARY, 'important');
+                  el.style.setProperty('background', BLUE_PRIMARY, 'important');
+                }
+                const bgImg = el.style.backgroundImage || '';
+                if (bgImg && bgImg !== 'none' && (bgImg.includes('youtube') || bgImg.includes('logo') || bgImg.includes('f00') || bgImg.includes('ff00'))) {
+                  el.style.setProperty('filter', BLUE_FILTER, 'important');
+                }
+              }
+            } catch (_) {}
+          }
+
           function applyTubeLiteBranding() {
             try {
               if (document.title) {
@@ -2526,6 +2779,7 @@ class AdBlockEngine(
                 }
               }
             } catch (_) {}
+            recolorYouTubeRedToBlue();
           }
 
           let spaDeferredTimer = null;
@@ -3230,6 +3484,7 @@ class AdBlockEngine(
           }, 1100);
 
           window.__tubeliteSyncAll();
+          [60, 180, 420, 900, 1600, 2600].forEach(ms => setTimeout(recolorYouTubeRedToBlue, ms));
           if (isDedicatedWatchPage()) {
             scheduleWatchKickstarts();
           }

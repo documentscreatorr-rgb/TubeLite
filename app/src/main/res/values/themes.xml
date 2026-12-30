@@ -6,10 +6,10 @@
         <item name="colorPrimaryContainer">@color/yt_red_container</item>
         <item name="colorOnPrimaryContainer">@color/yt_on_red_container</item>
 
-        <item name="colorSecondary">@color/yt_text_primary</item>
-        <item name="colorOnSecondary">@color/yt_bg</item>
+        <item name="colorSecondary">@color/opt_blue_fg</item>
+        <item name="colorOnSecondary">@color/yt_white</item>
         <item name="colorSecondaryContainer">@color/yt_nav_indicator</item>
-        <item name="colorOnSecondaryContainer">@color/yt_text_primary</item>
+        <item name="colorOnSecondaryContainer">@color/yt_icon_active</item>
 
         <item name="android:colorBackground">@color/yt_bg</item>
         <item name="colorSurface">@color/yt_surface</item>
@@ -30,6 +30,19 @@
         <item name="android:color">@color/yt_nav_indicator</item>
         <item name="android:height">30dp</item>
         <item name="android:width">56dp</item>
+    </style>
+
+    <style name="Widget.TubeLite.Switch" parent="Widget.Material3.CompoundButton.MaterialSwitch">
+        <item name="trackTint">@color/switch_track_color</item>
+        <item name="thumbTint">@color/switch_thumb_color</item>
+        <item name="trackDecorationTint">@color/switch_track_stroke</item>
+    </style>
+
+    <style name="Widget.TubeLite.SegmentedButton" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="backgroundTint">@color/toggle_btn_bg</item>
+        <item name="android:textColor">@color/toggle_btn_text</item>
+        <item name="strokeColor">@color/toggle_btn_stroke</item>
+        <item name="strokeWidth">1dp</item>
     </style>
 
     <style name="ShapeAppearance.TubeLite.Thumbnail" parent="">

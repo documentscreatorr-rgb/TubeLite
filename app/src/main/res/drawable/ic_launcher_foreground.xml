@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/tubelite_icon_fg_1797787862377"
+        android:drawable="@drawable/tubelite_youtube_blue_icon_1798592136291"
         android:gravity="center" />
 </layer-list>

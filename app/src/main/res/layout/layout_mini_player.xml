@@ -12,7 +12,7 @@
     app:cardBackgroundColor="@color/yt_black"
     app:cardCornerRadius="14dp"
     app:cardElevation="16dp"
-    app:strokeColor="#4DFFFFFF"
+    app:strokeColor="#664DA3FF"
     app:strokeWidth="1dp">
 
     <FrameLayout
@@ -48,7 +48,7 @@
             android:layout_height="28dp"
             android:layout_gravity="center"
             android:indeterminate="true"
-            android:indeterminateTint="@android:color/white"
+            android:indeterminateTint="#FF60A5FA"
             android:visibility="gone" />
 
         <!-- Gesture target active ONLY in minimized floating mode (drag, edge-snap, swipe-dismiss, tap-to-toggle) -->
@@ -62,12 +62,12 @@
             android:focusable="true"
             android:visibility="gone" />
 
-        <!-- Auto-hiding translucent floating Mini-Player controls overlay -->
+        <!-- Auto-hiding translucent blue floating Mini-Player controls overlay -->
         <LinearLayout
             android:id="@+id/miniControlsOverlay"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#80000000"
+            android:background="#88071B3B"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -182,7 +182,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:layout_marginBottom="5dp"
-                android:background="#88000000"
+                android:background="#990D6EFD"
                 android:includeFontPadding="false"
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="2dp"
@@ -192,7 +192,7 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- Slim live YouTube-red playback progress bar along bottom edge (Mini & PiP modes) -->
+        <!-- Slim live blue playback progress bar along bottom edge (Mini & PiP modes) -->
         <ProgressBar
             android:id="@+id/miniPlayerProgress"
             style="?android:attr/progressBarStyleHorizontal"
@@ -202,7 +202,7 @@
             android:indeterminate="false"
             android:max="1000"
             android:progress="0"
-            android:progressBackgroundTint="#55FFFFFF"
+            android:progressBackgroundTint="#4D4DA3FF"
             android:progressTint="@color/yt_red"
             android:visibility="gone" />
     </FrameLayout>

@@ -52,8 +52,10 @@
             android:id="@+id/btnCloseManage"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/bg_header_action_pill"
             android:contentDescription="@string/subs_cd_close_sheet"
+            android:padding="12dp"
+            android:scaleType="centerInside"
             android:src="@drawable/ic_close"
             app:tint="@color/yt_text_primary" />
     </LinearLayout>

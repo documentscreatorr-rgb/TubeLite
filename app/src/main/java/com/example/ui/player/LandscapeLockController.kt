@@ -138,11 +138,11 @@ class LandscapeLockController(
         val ctx = lockButton.context
         if (isLocked) {
             lockButton.setImageResource(R.drawable.ic_lock)
-            lockButton.imageTintList = ColorStateList.valueOf(0xFFFFD54F.toInt())
+            lockButton.imageTintList = ColorStateList.valueOf(0xFF38BDF8.toInt())
             lockButton.contentDescription = ctx.getString(R.string.cd_unlock_screen)
         } else {
             lockButton.setImageResource(R.drawable.ic_lock_open)
-            lockButton.imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+            lockButton.imageTintList = ColorStateList.valueOf(0xFFDCEBFF.toInt())
             lockButton.contentDescription = ctx.getString(R.string.cd_lock_screen)
         }
     }

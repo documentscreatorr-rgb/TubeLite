@@ -15,10 +15,11 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="56dp"
+            android:background="@drawable/bg_header_bar"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="16dp"
-            android:paddingEnd="4dp"
+            android:paddingEnd="8dp"
             app:layout_scrollFlags="scroll|enterAlways">
 
             <TextView
@@ -35,19 +36,24 @@
                 android:id="@+id/btnSubsSearch"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_header_action_pill"
                 android:contentDescription="@string/cd_open_search"
+                android:padding="12dp"
+                android:scaleType="centerInside"
                 android:src="@drawable/ic_search"
-                app:tint="@color/yt_text_primary" />
+                app:tint="@color/yt_icon_active" />
 
             <ImageButton
                 android:id="@+id/btnSubsSettings"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_header_action_pill"
                 android:contentDescription="@string/cd_open_settings"
+                android:padding="12dp"
+                android:scaleType="centerInside"
                 android:src="@drawable/ic_settings"
-                app:tint="@color/yt_text_primary" />
+                app:tint="@color/yt_red" />
         </LinearLayout>
 
         <!-- Channel avatar carousel + "All" manage button -->
@@ -73,18 +79,20 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnAllChannels"
-                style="@style/Widget.Material3.Button.TextButton"
+                style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="10dp"
                 android:contentDescription="@string/subs_cd_all_channels"
                 android:minWidth="48dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
                 android:text="@string/subs_all_button"
-                android:textColor="@color/yt_red"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textColor="@color/yt_on_red_container"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/yt_red_container"
+                app:cornerRadius="12dp" />
         </LinearLayout>
 
         <!-- Filter chips row (All / Videos / Shorts + optional Visit channel action) -->
@@ -165,10 +173,11 @@
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
                     android:text="@string/subs_open_channel"
-                    android:textColor="@color/yt_text_primary"
+                    android:textColor="@color/opt_blue_fg"
                     android:textSize="13sp"
+                    android:textStyle="bold"
                     android:visibility="gone"
-                    app:backgroundTint="@color/yt_chip_bg"
+                    app:backgroundTint="@color/opt_blue_bg"
                     app:cornerRadius="8dp" />
             </LinearLayout>
         </HorizontalScrollView>

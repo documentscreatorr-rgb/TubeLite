@@ -261,15 +261,16 @@ class LandscapeGestureController(
         hideViewImmediate(volumeBinding.verticalMeterRoot)
 
         val pct = (brightnessValue * 100f).roundToInt().coerceIn(1, 100)
-        val warmAmber = 0xFFFFD54F.toInt()
+        val skyBlue = 0xFF60A5FA.toInt()
+        val iceBlueText = 0xFFEAF2FF.toInt()
 
         brightnessBinding.tvVerticalPercent.text = context.getString(R.string.gesture_percent_value, pct)
-        brightnessBinding.tvVerticalPercent.setTextColor(0xFFFFFFFF.toInt())
+        brightnessBinding.tvVerticalPercent.setTextColor(iceBlueText)
         brightnessBinding.tvVerticalTag.isVisible = false
         brightnessBinding.ivVerticalIcon.setImageResource(R.drawable.ic_brightness)
-        brightnessBinding.ivVerticalIcon.imageTintList = ColorStateList.valueOf(warmAmber)
+        brightnessBinding.ivVerticalIcon.imageTintList = ColorStateList.valueOf(skyBlue)
         brightnessBinding.ivVerticalIcon.contentDescription = context.getString(R.string.cd_gesture_brightness)
-        updateVerticalFillBar(brightnessBinding, fraction = pct / 100f, fillColor = warmAmber)
+        updateVerticalFillBar(brightnessBinding, fraction = pct / 100f, fillColor = skyBlue)
         revealHudView(brightnessBinding.verticalMeterRoot)
     }
 
@@ -279,23 +280,23 @@ class LandscapeGestureController(
         val pct = (volumeNorm * 100f).roundToInt().coerceIn(0, 200)
         val isBoost = pct > 100
         val accentColor = when {
-            isBoost -> 0xFFFF453A.toInt()
-            pct == 0 -> 0xB3FFFFFF.toInt()
-            else -> 0xFF64D2FF.toInt()
+            isBoost -> 0xFF38BDF8.toInt()
+            pct == 0 -> 0xB3DCEBFF.toInt()
+            else -> 0xFF2584FF.toInt()
         }
 
         volumeBinding.tvVerticalPercent.text = context.getString(R.string.gesture_percent_value, pct)
-        volumeBinding.tvVerticalPercent.setTextColor(if (isBoost) 0xFFFF8A80.toInt() else 0xFFFFFFFF.toInt())
+        volumeBinding.tvVerticalPercent.setTextColor(if (isBoost) 0xFF7DD3FC.toInt() else 0xFFEAF2FF.toInt())
         when {
             isBoost -> {
                 volumeBinding.tvVerticalTag.isVisible = true
                 volumeBinding.tvVerticalTag.text = context.getString(R.string.gesture_tag_boost)
-                volumeBinding.tvVerticalTag.setTextColor(0xFFFF8A80.toInt())
+                volumeBinding.tvVerticalTag.setTextColor(0xFF7DD3FC.toInt())
             }
             pct == 0 -> {
                 volumeBinding.tvVerticalTag.isVisible = true
                 volumeBinding.tvVerticalTag.text = context.getString(R.string.gesture_badge_muted)
-                volumeBinding.tvVerticalTag.setTextColor(0xB3FFFFFF.toInt())
+                volumeBinding.tvVerticalTag.setTextColor(0xB3DCEBFF.toInt())
             }
             else -> {
                 volumeBinding.tvVerticalTag.isVisible = false

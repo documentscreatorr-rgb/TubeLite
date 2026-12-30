@@ -6,10 +6,10 @@
         <item name="colorPrimaryContainer">@color/yt_red_container</item>
         <item name="colorOnPrimaryContainer">@color/yt_on_red_container</item>
 
-        <item name="colorSecondary">@color/yt_text_primary</item>
-        <item name="colorOnSecondary">@color/yt_bg</item>
+        <item name="colorSecondary">@color/opt_blue_fg</item>
+        <item name="colorOnSecondary">@color/yt_black</item>
         <item name="colorSecondaryContainer">@color/yt_nav_indicator</item>
-        <item name="colorOnSecondaryContainer">@color/yt_text_primary</item>
+        <item name="colorOnSecondaryContainer">@color/yt_icon_active</item>
 
         <item name="android:colorBackground">@color/yt_bg</item>
         <item name="colorSurface">@color/yt_surface</item>
