@@ -147,7 +147,7 @@ class AdBlockEngineTest {
     }
 
     @Test
-    fun `native scrub scripts read live time set safety expire and commit clean seek with autohide on release`() {
+    fun `native scrub scripts read live time set safety expire and commit clean seek without locking portrait controls`() {
         val engine = AdBlockEngine(isEnabled = true)
         val begin = engine.buildBeginNativeScrubScript()
         val preview = engine.buildPreviewNativeScrubScript(95)
@@ -160,6 +160,35 @@ class AdBlockEngineTest {
         assertTrue(end.contains("removeAttribute('data-tubelite-native-scrub')"))
         assertTrue(end.contains("const explicitTarget = 95"))
         assertTrue(end.contains("p.seekTo(target, true)"))
-        assertTrue(end.contains("fadeout"))
+        assertFalse(end.contains("hideControls"))
+    }
+
+    @Test
+    fun `portrait controls remain tappable and document-start CSS eliminates white topbar flash`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchDocStart = engine.buildDocumentStartAdBlockScript(
+            initialAdBlockEnabled = true,
+            isWatchContainer = true,
+            initialPlaybackInFeeds = false,
+            isDarkTheme = false
+        )
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = false,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        // Portrait ytm-custom-control must never have pointer blocking or forced autohide
+        assertFalse(watchScript.contains("ensureControlsAutoFadeWhenPlaying"))
+        assertFalse(watchScript.contains("ytm-custom-control.fadeout"))
+        assertFalse(watchScript.contains("p.hideControls()"))
+
+        // Document-start CSS must hide white #header-bar/skeletons with valid CSS hex (no raw JS $ template bug)
+        assertTrue(watchDocStart.contains("ytm-mobile-topbar-renderer"))
+        assertTrue(watchDocStart.contains("header#header-bar"))
+        assertTrue(watchDocStart.contains("yt-page-navigation-progress"))
+        assertTrue(watchDocStart.contains("background-color: #000000 !important;"))
+        assertFalse(watchDocStart.contains("\$baseDocBg"))
+        assertFalse(watchDocStart.contains("\$watchSkeletonBg"))
     }
 }

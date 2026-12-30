@@ -265,6 +265,8 @@ class AdBlockEngine(
         val earlyTextHex = if (isDarkTheme) "#F0F6FF" else "#0B1930"
         val earlySubTextHex = if (isDarkTheme) "#A8C3EA" else "#445D85"
         val earlyChipBg = if (isDarkTheme) "rgba(59, 130, 246, 0.24)" else "rgba(13, 110, 253, 0.13)"
+        val earlyDocBgHex = if (isWatchContainer) "#000000" else earlyBgHex
+        val earlySkeletonBgHex = if (isWatchContainer) "#0D1322" else earlySurfaceHex
         return """
         (function() {
           if (window.__tubeliteDocStartInstalled) return;
@@ -329,11 +331,13 @@ class AdBlockEngine(
 
           function injectEarlyBlueThemeCss() {
             try {
-              const target = document.head || document.documentElement;
-              if (!target || document.getElementById('tubelite-docstart-blue-css')) return;
-              const st = document.createElement('style');
-              st.id = 'tubelite-docstart-blue-css';
-              st.textContent = `
+              const STYLE_DOCSTART_ID = 'tubelite-docstart-blue-css';
+              let st = document.getElementById(STYLE_DOCSTART_ID);
+              if (!st) {
+                st = document.createElement('style');
+                st.id = STYLE_DOCSTART_ID;
+              }
+              const docStartCss = `
                 :root, html, body, ytm-app {
                   --yt-spec-base-background: $earlyBgHex !important;
                   --yt-spec-raised-background: $earlySurfaceHex !important;
@@ -349,15 +353,71 @@ class AdBlockEngine(
                   --yt-spec-red-indicator: #0D6EFD !important;
                   --yt-spec-themed-blue: #0D6EFD !important;
                 }
+                *, *:focus, *:focus-visible {
+                  outline: none !important;
+                  -webkit-tap-highlight-color: transparent !important;
+                }
                 html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]),
                 html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]) body,
-                ytm-app, #app, .page-container, ytm-browse, ytm-search, ytm-watch,
+                ytm-app, #app, .page-container {
+                  background-color: $earlyDocBgHex !important;
+                  color: $earlyTextHex !important;
+                }
+                ytm-browse, ytm-search,
                 ytm-single-column-browse-results-renderer, ytm-single-column-watch-next-results-renderer,
                 ytm-section-list-renderer, ytm-item-section-renderer, ytm-rich-grid-renderer,
                 ytm-feed-filter-chip-bar-renderer, .chip-bar-container, .feed-filter-chip-bar-container,
                 ytm-watch-metadata, ytm-slim-video-metadata-section-renderer, #below, .watch-below-the-player {
                   background-color: $earlyBgHex !important;
                   color: $earlyTextHex !important;
+                }
+                ytm-mobile-topbar-renderer,
+                yt-mobile-topbar-renderer,
+                ytm-header-bar-renderer,
+                #header-bar,
+                header#header-bar,
+                header.mobile-topbar-header,
+                header[role="banner"],
+                .mobile-topbar-header,
+                .ytm-header-bar,
+                ytm-search-bar-renderer,
+                .searchbox-input-wrapper,
+                ytm-pivot-bar-renderer,
+                yt-page-navigation-progress,
+                ytm-navigation-progress-bar,
+                #progress.yt-page-navigation-progress,
+                ytm-smart-app-banner-renderer,
+                ytm-app-promo-banner-renderer,
+                .smart-app-banner,
+                .rich-grid-skeleton-header,
+                .chip-bar-skeleton,
+                .watch-skeleton-header,
+                .search-results-skeleton {
+                  display: none !important;
+                  visibility: hidden !important;
+                  height: 0 !important;
+                  min-height: 0 !important;
+                  max-height: 0 !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  overflow: hidden !important;
+                  opacity: 0 !important;
+                  pointer-events: none !important;
+                }
+                ytm-app, #app, .page-container, ytm-browse, ytm-search {
+                  padding-top: 0 !important;
+                  margin-top: 0 !important;
+                }
+                ytm-ghost-card-renderer,
+                .ghost-card,
+                .rich-grid-skeleton,
+                .watch-skeleton,
+                .video-skeleton,
+                .metadata-skeleton,
+                .shelf-skeleton,
+                [class*="skeleton" i] {
+                  background-color: $earlySkeletonBgHex !important;
+                  background-image: none !important;
                 }
                 ytm-feed-nudge-renderer, feed-nudge-view-model, .feed-nudge, ytm-empty-state-renderer,
                 ytm-search-nudge-renderer, ytm-comments-entry-point-header-renderer {
@@ -388,10 +448,29 @@ class AdBlockEngine(
                   filter: hue-rotate(218deg) saturate(1.18) !important;
                 }
               `;
-              target.appendChild(st);
+              if (st.textContent !== docStartCss) {
+                st.textContent = docStartCss;
+              }
+              const target = document.head || document.documentElement;
+              if (target && st.parentNode !== target) {
+                target.appendChild(st);
+              } else if (document.head && target === document.head && document.head.lastElementChild !== st) {
+                document.head.appendChild(st);
+              }
             } catch (_) {}
           }
           injectEarlyBlueThemeCss();
+          try {
+            if (!document.head && typeof MutationObserver === 'function') {
+              const docStartObs = new MutationObserver(function() {
+                injectEarlyBlueThemeCss();
+                if (document.head) {
+                  docStartObs.disconnect();
+                }
+              });
+              docStartObs.observe(document, { childList: true, subtree: true });
+            }
+          } catch (_) {}
           if (typeof document !== 'undefined' && document.addEventListener) {
             document.addEventListener('DOMContentLoaded', injectEarlyBlueThemeCss, { once: true });
           }
@@ -831,6 +910,8 @@ class AdBlockEngine(
         val textHex = if (isDarkTheme) "#F0F6FF" else "#0B1930"
         val subTextHex = if (isDarkTheme) "#A8C3EA" else "#445D85"
 
+        val shellBgHex = if (isWatchWebView) "#000000" else bgHex
+
         return """
         (function() {
           window.__tubeliteAdBlockEnabled = $adBlockJsFlag;
@@ -856,10 +937,14 @@ class AdBlockEngine(
 
           const STYLE_ID = 'tubelite-injected-style';
           const css = `
-            /* Smooth scrolling, zero tap highlight flash, zero 300ms click delay, and cohesive blueish canvas */
+            /* Smooth scrolling, zero tap highlight/focus flash, zero 300ms click delay, and cohesive blueish canvas */
+            *, *:focus, *:focus-visible {
+              outline: none !important;
+              -webkit-tap-highlight-color: transparent !important;
+            }
             html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]),
             html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]) body {
-              background-color: $bgHex !important;
+              background-color: $shellBgHex !important;
               color: $textHex !important;
               -webkit-tap-highlight-color: transparent;
               overscroll-behavior-y: contain;
@@ -1140,17 +1225,35 @@ class AdBlockEngine(
               pointer-events: none !important;
             }
 
-            /* Hide mobile web topbar so native TubeLite header is single and always responsive */
+            /* Hide mobile web topbar & loading progress bars so native TubeLite header is single and glitch-free */
             ytm-mobile-topbar-renderer,
+            yt-mobile-topbar-renderer,
+            ytm-header-bar-renderer,
             #header-bar,
-            .mobile-topbar-header {
+            header#header-bar,
+            header.mobile-topbar-header,
+            header[role="banner"],
+            .mobile-topbar-header,
+            .ytm-header-bar,
+            ytm-search-bar-renderer,
+            .searchbox-input-wrapper,
+            ytm-app-promo-banner-renderer,
+            yt-page-navigation-progress,
+            ytm-navigation-progress-bar,
+            #progress.yt-page-navigation-progress,
+            .rich-grid-skeleton-header,
+            .chip-bar-skeleton,
+            .watch-skeleton-header,
+            .search-results-skeleton {
               display: none !important;
               visibility: hidden !important;
               height: 0 !important;
               min-height: 0 !important;
+              max-height: 0 !important;
               margin: 0 !important;
               padding: 0 !important;
               overflow: hidden !important;
+              opacity: 0 !important;
               pointer-events: none !important;
             }
             /* Collapse reserved top padding left behind by the hidden web header */
@@ -1288,27 +1391,10 @@ class AdBlockEngine(
               transform-origin: center center !important;
               will-change: transform !important;
             }
-            /* Keep YouTube's native scrubber / progress bar visible ONLY while actively scrubbing */
-            html[data-tubelite-native-scrub="true"] #movie_player .ytp-chrome-bottom,
+            /* Subtle progress-bar highlight during native horizontal swipe scrub without locking ytm-custom-control */
             html[data-tubelite-native-scrub="true"] #movie_player .ytp-progress-bar-container,
-            html[data-tubelite-native-scrub="true"] ytm-custom-control,
-            html[data-tubelite-native-scrub="true"] .player-controls-overlay,
-            html[data-tubelite-native-scrub="true"] .player-controls-bottom,
-            html[data-tubelite-native-scrub="true"] yt-player-controls-overlay {
+            html[data-tubelite-native-scrub="true"] .ytm-progress-bar-line {
               opacity: 1 !important;
-              visibility: visible !important;
-            }
-            /* Ensure timer pill & fullscreen extender hide cleanly when YouTube fades player controls */
-            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout,
-            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .player-controls-bottom,
-            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .time-display,
-            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .fullscreen-icon,
-            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .player-control-overlay-fullscreen-button,
-            html:not([data-tubelite-native-scrub="true"]) #movie_player.ytp-autohide .ytp-chrome-bottom,
-            html:not([data-tubelite-native-scrub="true"]) #movie_player.ytp-autohide .ytp-time-display,
-            html:not([data-tubelite-native-scrub="true"]) #movie_player.ytp-autohide .ytp-fullscreen-button {
-              opacity: 0 !important;
-              pointer-events: none !important;
             }
 
             /* TubeLite Blue YouTube Web & Player Accent Theme (blueish feed/pages/sheets, pure black video player) */
@@ -1337,9 +1423,12 @@ class AdBlockEngine(
             ytm-app,
             #app,
             .page-container,
+            ytm-watch {
+              background-color: $shellBgHex !important;
+              color: $textHex !important;
+            }
             ytm-browse,
             ytm-search,
-            ytm-watch,
             ytm-single-column-browse-results-renderer,
             ytm-single-column-watch-next-results-renderer,
             ytm-section-list-renderer,
@@ -1357,6 +1446,17 @@ class AdBlockEngine(
             .watch-below-the-player {
               background-color: $bgHex !important;
               color: $textHex !important;
+            }
+            ytm-ghost-card-renderer,
+            .ghost-card,
+            .rich-grid-skeleton,
+            .watch-skeleton,
+            .video-skeleton,
+            .metadata-skeleton,
+            .shelf-skeleton,
+            [class*="skeleton" i] {
+              background-color: $surfaceHex !important;
+              background-image: none !important;
             }
 
             ytm-feed-nudge-renderer,
@@ -2676,29 +2776,10 @@ class AdBlockEngine(
             }
           }
 
-          function ensureControlsAutoFadeWhenPlaying(player, video) {
-            try {
-              if (!isDedicatedWatchPage() || !video || video.paused || video.ended || document.hidden) return;
-              if (lastVideoMenuOpen === true) return;
-              if (document.documentElement.getAttribute('data-tubelite-native-scrub') === 'true') return;
-              const lastTouch = window.__tlLastPlayerTouchAt || 0;
-              if (lastTouch > 0 && (Date.now() - lastTouch) < 4200) return;
-              const cc = document.querySelector('ytm-custom-control');
-              if (cc && cc.classList && !cc.classList.contains('fadeout')) {
-                cc.classList.add('fadeout');
-              }
-              if (player && player.classList && !player.classList.contains('ytp-autohide')) {
-                if (typeof player.hideControls === 'function') player.hideControls();
-                player.classList.add('ytp-autohide');
-              }
-            } catch (_) {}
-          }
-
           function reportPlaybackState() {
             const { player, video } = getActivePlayerAndVideo();
             maybeKickstartWatchVideo(player, video);
             ensureAutoUnmuted(player, video);
-            ensureControlsAutoFadeWhenPlaying(player, video);
             const rawPlaying = !!(video && !video.paused && !video.ended && !adWasShowing);
             const ready = !!(video && video.readyState >= 2);
             const keepLiveInTransition = !!(
@@ -4472,20 +4553,6 @@ class AdBlockEngine(
                 }
               }
             }
-            window.__tlLastPlayerTouchAt = Date.now() - 2600;
-            setTimeout(() => {
-              try {
-                if (!v || v.paused || v.ended || document.hidden) return;
-                if (document.documentElement.getAttribute('data-tubelite-native-scrub') === 'true') return;
-                if ((Date.now() - (window.__tlLastPlayerTouchAt || 0)) < 1500) return;
-                const cc = document.querySelector('ytm-custom-control');
-                if (cc && cc.classList) cc.classList.add('fadeout');
-                if (p && p.classList) {
-                  if (typeof p.hideControls === 'function') p.hideControls();
-                  p.classList.add('ytp-autohide');
-                }
-              } catch (_) {}
-            }, 1650);
             return true;
           } catch (_) {
             document.documentElement.removeAttribute('data-tubelite-native-scrub');

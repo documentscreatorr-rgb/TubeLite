@@ -283,13 +283,12 @@ class WatchMiniPlayerController(
                     state = WatchPlayerState.EXPANDED
                     applyExpandedCardLayout(clearTransform = true)
                     binding.miniPlayerCard.isVisible = true
+                    binding.miniPlayerCard.translationY = 0f
                     binding.miniPlayerCard.alpha = 0f
-                    binding.miniPlayerCard.translationY = dp(48).toFloat()
                     binding.miniPlayerCard.animate()
                         .alpha(1f)
-                        .translationY(0f)
                         .setInterpolator(FastOutSlowInInterpolator())
-                        .setDuration(190L)
+                        .setDuration(160L)
                         .start()
                     host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
                 }
@@ -298,6 +297,9 @@ class WatchMiniPlayerController(
                 }
                 WatchPlayerState.EXPANDED -> {
                     applyExpandedCardLayout(clearTransform = true)
+                    safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(false))
+                    safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
+                    safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(host.isLandscapeWatchActive()))
                     host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
                 }
                 WatchPlayerState.PIP -> {
@@ -1084,6 +1086,16 @@ class WatchMiniPlayerController(
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (!isActive || !isWebViewAlive) return
+                if (url.isNullOrBlank() || url == "about:blank") return
+                if (!hasInjectedLoad) {
+                    hasInjectedLoad = true
+                    injectWatchScript()
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (!isActive || !isWebViewAlive) return
@@ -1129,9 +1141,9 @@ class WatchMiniPlayerController(
             WatchPlayerState.MINI -> safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))
             WatchPlayerState.PIP -> safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
             WatchPlayerState.EXPANDED -> {
-                if (host.isLandscapeWatchActive()) {
-                    safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(true))
-                }
+                safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(false))
+                safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
+                safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(host.isLandscapeWatchActive()))
             }
             WatchPlayerState.HIDDEN -> Unit
         }

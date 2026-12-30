@@ -34,7 +34,7 @@
         android:paddingEnd="8dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/pageProgressBar">
+        app:layout_constraintTop_toTopOf="parent">
 
         <!-- Back button shown on Search results & non-Home browse pages -->
         <ImageButton
@@ -187,6 +187,7 @@
         android:id="@+id/swipeRefreshLayout"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:background="@color/yt_bg"
         app:layout_constraintBottom_toTopOf="@id/navDivider"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"

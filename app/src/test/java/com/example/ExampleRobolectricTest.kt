@@ -328,4 +328,45 @@ class ExampleRobolectricTest {
         assertFalse(lockShield.isVisible)
         assertEquals(listOf(true, false), lockEvents)
     }
+
+    @Test
+    fun `zoomable layout passes single taps through to watchWebView in portrait expanded mode`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = false
+            landscapeGesturesEnabled = false
+            portraitMinimizeEnabled = true
+            seekGestureEnabled = true
+        }
+        val child = FrameLayout(activity)
+        container.addView(child, FrameLayout.LayoutParams(1080, 1920))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1080, 1920)
+
+        var minimizeStarted = 0
+        var seekStarted = 0
+        container.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() = Unit
+            override fun onPinchScale(scaleFactor: Float) = Unit
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) = Unit
+            override fun onGestureEnd() = Unit
+            override fun onPortraitMinimizeStart() { minimizeStarted++ }
+            override fun onSeekGestureStart() { seekStarted++ }
+        }
+
+        val t = SystemClock.uptimeMillis()
+        // Tap center of portrait video player & fullscreen corner -> must NOT be intercepted
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 540f, 320f, 0)))
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t, t + 30, MotionEvent.ACTION_MOVE, 542f, 322f, 0)))
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t, t + 60, MotionEvent.ACTION_UP, 542f, 322f, 0)))
+
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t + 150, t + 150, MotionEvent.ACTION_DOWN, 1010f, 560f, 0)))
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t + 150, t + 190, MotionEvent.ACTION_UP, 1010f, 560f, 0)))
+
+        assertEquals(0, minimizeStarted)
+        assertEquals(0, seekStarted)
+    }
 }

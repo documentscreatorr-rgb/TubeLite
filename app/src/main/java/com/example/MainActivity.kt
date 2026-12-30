@@ -488,6 +488,14 @@ class MainActivity :
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (!hasInjectedCurrentLoad) {
+                    hasInjectedCurrentLoad = true
+                    injectAdBlockAndCleanup()
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 binding.swipeRefreshLayout.isRefreshing = false
@@ -575,12 +583,12 @@ class MainActivity :
                 }
                 binding.pageProgressBar.isVisible = newProgress in 1..99
                 binding.pageProgressBar.setProgressCompat(newProgress, true)
-                if (newProgress >= 20) {
-                    dismissSplash()
-                }
                 if (newProgress >= 12 && !hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
                     injectAdBlockAndCleanup()
+                }
+                if (newProgress >= 35 && hasInjectedCurrentLoad) {
+                    dismissSplash()
                 }
             }
 
@@ -627,7 +635,11 @@ class MainActivity :
             settings = repository.appSettings.value,
             isWatchWebView = false
         )
-        safeEvalJs(script)
+        safeEvalJs(script) {
+            if (!isFinishing && !isDestroyed && isWebViewAlive && binding.webView.progress >= 35) {
+                dismissSplash()
+            }
+        }
         syncSubscriptionsToWebView()
         if (isWatchActive()) {
             safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
@@ -994,14 +1006,16 @@ class MainActivity :
         val clean = rawQuery.trim().replace(Regex("\\s+"), " ")
         if (clean.isBlank()) return
         lastSearchQuery = clean
+        val targetSearchUrl = YoutubeUrlHelper.SEARCH_URL + Uri.encode(clean)
         repository.addSearchQuery(clean)
-        closeSearchOverlay()
         if (isWatchExpanded()) {
             watchMiniPlayerController.minimize(animate = true)
         }
         showWebViewContent(animate = false)
         selectBottomNavProgrammatically(R.id.nav_home)
-        loadUrlInWebView(YoutubeUrlHelper.SEARCH_URL + Uri.encode(clean))
+        updateTopHeaderForUrl(targetSearchUrl)
+        closeSearchOverlay()
+        loadUrlInWebView(targetSearchUrl)
     }
 
     private fun showKeyboard(view: View) {
@@ -1226,8 +1240,17 @@ class MainActivity :
 
     private fun updateTopHeaderForUrl(url: String?) {
         if (!::binding.isInitialized) return
-        if (isLibraryVisible || isSubscriptionsVisible || isFullscreen || isLandscapeWatch || isWatchExpanded() || isInPipModeSafe()) {
+        if (isLibraryVisible || isSubscriptionsVisible || isFullscreen || isLandscapeWatch || isInPipModeSafe()) {
             binding.topHeaderBar.isVisible = false
+            return
+        }
+        if (isWatchExpanded()) {
+            val routeBehind = YoutubeUrlHelper.detectRoute(url)
+            binding.topHeaderBar.visibility = if (routeBehind == AppRoute.WATCH || routeBehind == AppRoute.SHORTS) {
+                View.GONE
+            } else {
+                View.INVISIBLE
+            }
             return
         }
         val route = YoutubeUrlHelper.detectRoute(url)
