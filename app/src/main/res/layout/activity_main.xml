@@ -309,7 +309,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Landscape playing video Zoom In / Zoom Out floating HUD -->
+    <!-- Landscape playing video Zoom In / Zoom Out floating HUD (hidden) -->
     <include
         android:id="@+id/landscapeZoomHud"
         layout="@layout/layout_landscape_zoom_hud"
@@ -317,6 +317,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
         android:elevation="28dp"
+        android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />

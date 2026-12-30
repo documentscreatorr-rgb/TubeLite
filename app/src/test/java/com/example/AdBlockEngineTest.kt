@@ -116,9 +116,34 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("detectVideoSettingsMenuOpen"))
         assertTrue(watchScript.contains("reportVideoMenuState"))
         assertTrue(watchScript.contains("ytm-bottom-sheet-renderer"))
+        assertTrue(watchScript.contains(".bottom-sheet-layout-content-wrapper"))
+        assertTrue(watchScript.contains("c3-overlay"))
+        assertTrue(watchScript.contains("touch-action: pan-y !important"))
+        assertTrue(watchScript.contains("'hidden', 'style', 'class', 'aria-hidden'"))
         assertTrue(watchScript.contains(".ytp-settings-menu"))
         assertTrue(watchScript.contains("setVideoMenuOpen"))
         assertTrue(watchScript.contains("data-tubelite-native-scrub=\"true\""))
+    }
+
+    @Test
+    fun `paused watch video only resumes via explicit Play or Pause controls`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val docStart = engine.buildDocumentStartAdBlockScript(
+            initialAdBlockEnabled = true,
+            isWatchContainer = true,
+            initialPlaybackInFeeds = false
+        )
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        assertTrue(docStart.contains("__tlUserPausedWatchKey"))
+        assertTrue(docStart.contains("__tlExplicitPlayTapAt"))
+        assertTrue(watchScript.contains("isExplicitPlayPauseButton"))
+        assertTrue(watchScript.contains("Clicking anywhere else on a paused video must NOT resume playback"))
+        assertFalse(watchScript.contains("if (!clickedChromeControl && video && video.paused"))
     }
 
     @Test

@@ -150,7 +150,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `zoom controller hides HUD when suppressed without losing zoom scale`() {
+    fun `zoom controller keeps floating zoom HUD hidden without losing pinch zoom scale`() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val zoomBinding = LayoutLandscapeZoomHudBinding.inflate(LayoutInflater.from(activity))
         val controller = LandscapeZoomController(
@@ -159,12 +159,11 @@ class ExampleRobolectricTest {
             onQueryFillScale = { cb -> cb(1.30f) }
         )
         controller.setup()
+        assertFalse(zoomBinding.zoomHudRoot.isVisible)
+        assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
+
         controller.activate(showHudImmediately = true)
         controller.applyPinchScaleFactor(1.5f)
-        assertTrue(zoomBinding.zoomHudRoot.isVisible)
-        assertTrue(controller.scale > 1.4f)
-
-        controller.setHudSuppressed(true)
         assertFalse(zoomBinding.zoomHudRoot.isVisible)
         assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
         assertTrue(controller.scale > 1.4f)
@@ -172,9 +171,61 @@ class ExampleRobolectricTest {
         controller.onSurfaceTouched()
         assertFalse(zoomBinding.zoomHudRoot.isVisible)
 
+        controller.setHudSuppressed(true)
+        assertFalse(zoomBinding.zoomHudRoot.isVisible)
+        assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
+        assertTrue(controller.scale > 1.4f)
+
         controller.setHudSuppressed(false)
         controller.onSurfaceTouched()
-        assertTrue(zoomBinding.zoomHudRoot.isVisible)
+        assertFalse(zoomBinding.zoomHudRoot.isVisible)
+        assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
+    }
+
+    @Test
+    fun `zoomable layout lets vertical swipes pass straight to WebView when landscape gestures are disabled for settings`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = false
+            landscapeGesturesEnabled = false
+            seekGestureEnabled = false
+            portraitMinimizeEnabled = false
+        }
+        val child = FrameLayout(activity)
+        container.addView(child, FrameLayout.LayoutParams(1000, 500))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1000, 500)
+
+        var brightnessStarts = 0
+        var volumeStarts = 0
+        var seekStarts = 0
+        container.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() = Unit
+            override fun onPinchScale(scaleFactor: Float) = Unit
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) = Unit
+            override fun onGestureEnd() = Unit
+            override fun onBrightnessGestureStart() { brightnessStarts++ }
+            override fun onVolumeGestureStart() { volumeStarts++ }
+            override fun onSeekGestureStart() { seekStarts++ }
+        }
+
+        val t = SystemClock.uptimeMillis()
+        val downLeft = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 150f, 300f, 0)
+        assertFalse(container.onInterceptTouchEvent(downLeft))
+        val moveLeft = MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_MOVE, 150f, 140f, 0)
+        assertFalse(container.onInterceptTouchEvent(moveLeft))
+
+        val downRight = MotionEvent.obtain(t + 100, t + 100, MotionEvent.ACTION_DOWN, 850f, 300f, 0)
+        assertFalse(container.onInterceptTouchEvent(downRight))
+        val moveRight = MotionEvent.obtain(t + 100, t + 140, MotionEvent.ACTION_MOVE, 850f, 140f, 0)
+        assertFalse(container.onInterceptTouchEvent(moveRight))
+
+        assertEquals(0, brightnessStarts)
+        assertEquals(0, volumeStarts)
+        assertEquals(0, seekStarts)
     }
 
     @Test
