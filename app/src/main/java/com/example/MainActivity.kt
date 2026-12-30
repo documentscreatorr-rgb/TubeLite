@@ -668,31 +668,47 @@ class MainActivity :
         panNormY: Float,
         animated: Boolean
     ) {
-        val w = view.width.takeIf { it > 0 } ?: binding.fullscreenContainer.width
-        val h = view.height.takeIf { it > 0 } ?: binding.fullscreenContainer.height
+        val targetView: View = if (view is ViewGroup && view.childCount == 1) {
+            val child = view.getChildAt(0)
+            if (child is android.view.SurfaceView || child is android.view.TextureView) child else view
+        } else {
+            view
+        }
+        if (targetView !== view) {
+            view.animate().cancel()
+            view.scaleX = 1f
+            view.scaleY = 1f
+            view.translationX = 0f
+            view.translationY = 0f
+        }
+        val w = targetView.width.takeIf { it > 0 }
+            ?: view.width.takeIf { it > 0 }
+            ?: binding.fullscreenContainer.width
+        val h = targetView.height.takeIf { it > 0 }
+            ?: view.height.takeIf { it > 0 }
+            ?: binding.fullscreenContainer.height
         val safeScale = scale.coerceIn(1.0f, 4.0f)
         val isIdentity = safeScale <= 1.005f && kotlin.math.abs(panNormX) <= 0.001f && kotlin.math.abs(panNormY) <= 0.001f
-        view.pivotX = w * 0.5f
-        view.pivotY = h * 0.5f
+        targetView.pivotX = w * 0.5f
+        targetView.pivotY = h * 0.5f
         val maxTx = ((w * safeScale - w) * 0.5f).coerceAtLeast(0f)
         val maxTy = ((h * safeScale - h) * 0.5f).coerceAtLeast(0f)
         val tx = if (isIdentity) 0f else (panNormX * w).coerceIn(-maxTx, maxTx)
         val ty = if (isIdentity) 0f else (panNormY * h).coerceIn(-maxTy, maxTy)
-        view.animate().cancel()
+        targetView.animate().cancel()
         if (animated) {
-            view.animate()
+            targetView.animate()
                 .scaleX(safeScale)
                 .scaleY(safeScale)
                 .translationX(tx)
                 .translationY(ty)
                 .setDuration(170L)
-                .withLayer()
                 .start()
         } else {
-            view.scaleX = safeScale
-            view.scaleY = safeScale
-            view.translationX = tx
-            view.translationY = ty
+            targetView.scaleX = safeScale
+            targetView.scaleY = safeScale
+            targetView.translationX = tx
+            targetView.translationY = ty
         }
     }
 
@@ -912,7 +928,7 @@ class MainActivity :
             showWebViewContent(animate = false)
             selectBottomNavProgrammatically(R.id.nav_home)
             if (YoutubeUrlHelper.detectRoute(binding.webView.url) != AppRoute.HOME) {
-                loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
+                navigateUrlSmoothly(YoutubeUrlHelper.HOME_URL)
             } else {
                 safeEvalJs("window.scrollTo({top:0,behavior:'smooth'});")
             }
@@ -1061,7 +1077,7 @@ class MainActivity :
         selectBottomNavProgrammatically(R.id.nav_home)
         updateTopHeaderForUrl(targetSearchUrl)
         closeSearchOverlay()
-        loadUrlInWebView(targetSearchUrl)
+        navigateUrlSmoothly(targetSearchUrl)
     }
 
     private fun showKeyboard(view: View) {
@@ -1086,7 +1102,7 @@ class MainActivity :
                     }
                     showWebViewContent(animate = true)
                     if (YoutubeUrlHelper.detectRoute(binding.webView.url) != AppRoute.HOME) {
-                        loadUrlInWebView(YoutubeUrlHelper.HOME_URL)
+                        navigateUrlSmoothly(YoutubeUrlHelper.HOME_URL)
                     } else {
                         safeEvalJs("window.scrollTo({top:0,behavior:'smooth'});")
                     }
@@ -1095,7 +1111,7 @@ class MainActivity :
                 R.id.nav_shorts -> {
                     watchMiniPlayerController.close(animate = false)
                     showWebViewContent(animate = true)
-                    loadUrlInWebView(YoutubeUrlHelper.SHORTS_URL)
+                    navigateUrlSmoothly(YoutubeUrlHelper.SHORTS_URL)
                     true
                 }
                 R.id.nav_subscriptions -> {
@@ -1396,6 +1412,35 @@ class MainActivity :
         binding.webView.loadUrl(regionized)
     }
 
+    private fun navigateUrlSmoothly(url: String) {
+        if (!isWebViewAlive) return
+        val currentLoaded = binding.webView.url
+        if (!hasMainFrameError &&
+            !currentLoaded.isNullOrBlank() &&
+            currentLoaded.contains("youtube.com", ignoreCase = true) &&
+            YoutubeUrlHelper.isInternalUrl(url)
+        ) {
+            val normalized = YoutubeUrlHelper.normalizeToMobileUrl(url)
+            val regionized = YoutubeUrlHelper.applyRegionParam(
+                normalized,
+                repository.appSettings.value.preferredRegionCode
+            )
+            binding.webView.alpha = 1f
+            binding.offlineOverlay.root.isVisible = false
+            binding.swipeRefreshLayout.isVisible = true
+            safeEvalJs(adBlockEngine.buildNavigateSpaScript(regionized)) { handled ->
+                if (isFinishing || isDestroyed || !isWebViewAlive) return@safeEvalJs
+                if (handled == "true") {
+                    syncUiForUrl(regionized)
+                } else {
+                    loadUrlInWebView(regionized)
+                }
+            }
+        } else {
+            loadUrlInWebView(url)
+        }
+    }
+
     private fun showWebViewContent(animate: Boolean) {
         isLibraryVisible = false
         isSubscriptionsVisible = false
@@ -1536,6 +1581,15 @@ class MainActivity :
             v.scaleY = 1f
             v.translationX = 0f
             v.translationY = 0f
+            if (v is ViewGroup && v.childCount == 1) {
+                v.getChildAt(0)?.let { child ->
+                    child.animate().cancel()
+                    child.scaleX = 1f
+                    child.scaleY = 1f
+                    child.translationX = 0f
+                    child.translationY = 0f
+                }
+            }
         }
         isFullscreen = false
         isFullscreenFromWatch = false
@@ -1997,10 +2051,14 @@ class MainActivity :
     // --- WebBridge.BridgeListener (Browse WebView) ---
 
     override fun onPlaybackStateChanged(isPlaying: Boolean) {
-        if (isVideoPlaying == isPlaying) return
-        isVideoPlaying = isPlaying
-        updateKeepScreenOnFlag()
-        updateSystemPipParams()
+        if (isVideoPlaying != isPlaying) {
+            isVideoPlaying = isPlaying
+            updateKeepScreenOnFlag()
+            updateSystemPipParams()
+        }
+        if (isPlaying && !isWatchActive() && isFullscreen && ::landscapeZoomController.isInitialized && landscapeZoomController.isActive) {
+            landscapeZoomController.refreshFillScale()
+        }
     }
 
     override fun onVideoMetaUpdated(url: String, title: String, channelName: String) {
@@ -2155,6 +2213,9 @@ class MainActivity :
         applyAppSettingsToUi(repository.appSettings.value)
         updateKeepScreenOnFlag()
         updateSystemPipParams()
+        if (isPlaying && (isLandscapeWatch || isFullscreen) && ::landscapeZoomController.isInitialized && landscapeZoomController.isActive) {
+            landscapeZoomController.refreshFillScale()
+        }
     }
 
     override fun onWatchOpenBrowseUrl(url: String) {
@@ -2164,7 +2225,7 @@ class MainActivity :
         }
         showWebViewContent(animate = false)
         syncBottomNavWithUrl(url)
-        loadUrlInWebView(url)
+        navigateUrlSmoothly(url)
     }
 
     override fun onWatchShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
@@ -2323,7 +2384,7 @@ class MainActivity :
         pendingExplicitResumeSec = 0
         showWebViewContent(animate = false)
         selectBottomNavProgrammatically(R.id.nav_home)
-        loadUrlInWebView(url)
+        navigateUrlSmoothly(url)
     }
 
     override fun onShareVideoFromLibrary(url: String, title: String) {

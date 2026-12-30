@@ -213,10 +213,32 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("--yt-spec-brand-background-primary"))
         assertTrue(watchScript.contains("svg:not([data-tl-blue-done])"))
 
+        // Subheader/chip-bar shadows and search skeletons are suppressed cleanly without hiding shelf .header elements
+        assertTrue(watchDocStart.contains("[class*=\"chip-bar\" i]"))
+        assertTrue(watchDocStart.contains("ytm-search-sub-menu-renderer"))
+        assertTrue(watchDocStart.contains(".search-skeleton"))
+        assertTrue(watchDocStart.contains("box-shadow: none !important;"))
+        assertFalse(watchDocStart.contains("\n                .header,\n"))
+        assertFalse(watchScript.contains("\n            .header,\n"))
+
         // SSR topbar suppression observes document with subtree: true and wakes landscape controls smoothly
         assertTrue(watchDocStart.contains("docStartObs.observe(document, { childList: true, subtree: true });"))
         val landscapeOn = engine.buildSetLandscapeWatchScript(true)
         assertTrue(landscapeOn.contains("wakeLandscapeControlsOnce"))
         assertTrue(landscapeOn.contains("wakeUpControls"))
+    }
+
+    @Test
+    fun `zoom targets html5-video-container with active video ranking and SPA navigator routes internal links`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val zoomIn = engine.buildSetVideoZoomScript(scale = 1.65f, panNormX = 0.08f, panNormY = -0.04f, animated = true)
+        val fillQuery = engine.buildQueryZoomFillScaleScript()
+        val spaNav = engine.buildNavigateSpaScript("https://m.youtube.com/results?search_query=1921%20movie")
+
+        assertTrue(zoomIn.contains(".html5-video-container"))
+        assertTrue(zoomIn.contains("readyState > 0 && a.videoWidth > 0"))
+        assertTrue(fillQuery.contains("readyState > 0 && a.videoWidth > 0"))
+        assertTrue(spaNav.contains("__tubeliteNavigateSpa"))
+        assertTrue(spaNav.contains("https://m.youtube.com/results?search_query=1921%20movie"))
     }
 }

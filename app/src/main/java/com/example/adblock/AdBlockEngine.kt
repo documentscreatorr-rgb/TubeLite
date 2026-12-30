@@ -385,12 +385,46 @@ class AdBlockEngine(
                 ytm-single-column-browse-results-renderer, ytm-single-column-watch-next-results-renderer,
                 ytm-section-list-renderer, ytm-item-section-renderer, ytm-rich-grid-renderer,
                 ytm-feed-filter-chip-bar-renderer, .chip-bar-container, .feed-filter-chip-bar-container,
-                ytm-chip-bar-renderer, .rich-grid-chip-bar-wrapper, yt-chip-cloud-renderer,
+                ytm-chip-bar-renderer, .rich-grid-chip-bar-wrapper, .chip-bar-wrapper, yt-chip-cloud-renderer,
+                ytm-related-chip-cloud-renderer, ytm-search-sub-menu-renderer, yt-search-sub-menu-renderer,
+                [class*="chip-bar" i], [class*="chip-bar" i] > div, [class*="filter-chip" i],
+                [class*="sub-menu" i], [class*="subheader" i], [class*="sub-header" i],
                 ytm-watch-metadata, ytm-slim-video-metadata-section-renderer, #below, .watch-below-the-player {
                   background-color: $earlyBgHex !important;
                   background-image: none !important;
+                  box-shadow: none !important;
+                  border-bottom-color: transparent !important;
                   color: $earlyTextHex !important;
                 }
+                body > header,
+                ytm-app > header,
+                body > #header,
+                ytm-app > #header,
+                body > .header,
+                ytm-app > .header,
+                .header-bar,
+                body > .header-container,
+                ytm-app > .header-container,
+                .topbar,
+                #topbar,
+                ytm-topbar,
+                yt-topbar,
+                ytm-header,
+                ytm-header-bar,
+                [id*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
+                [class*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
+                [class*="topbar" i]:not(#player-container-id):not(#player-container-id *),
+                [id*="topbar" i]:not(#player-container-id):not(#player-container-id *),
+                [class*="skeleton-header" i],
+                [class*="search-skeleton" i],
+                [class*="browse-skeleton" i],
+                #skeleton,
+                .search-skeleton,
+                .browse-skeleton,
+                .home-skeleton,
+                .shorts-skeleton,
+                .skeleton-header,
+                .skeleton-topbar,
                 ytm-mobile-topbar-renderer,
                 yt-mobile-topbar-renderer,
                 ytm-header-bar-renderer,
@@ -444,11 +478,22 @@ class AdBlockEngine(
                   padding: 0 !important;
                   overflow: hidden !important;
                   opacity: 0 !important;
+                  box-shadow: none !important;
                   pointer-events: none !important;
                 }
                 ytm-app, #app, .page-container, ytm-browse, ytm-search {
                   padding-top: 0 !important;
                   margin-top: 0 !important;
+                }
+                tp-yt-paper-spinner,
+                tp-yt-paper-spinner-lite,
+                .ytm-spinner,
+                .spinner {
+                  --paper-spinner-color: #0D6EFD !important;
+                  --paper-spinner-layer-1-color: #0D6EFD !important;
+                  --paper-spinner-layer-2-color: #389BFF !important;
+                  border-color: rgba(13, 110, 253, 0.20) !important;
+                  border-top-color: #0D6EFD !important;
                 }
                 ytm-ghost-card-renderer,
                 .ghost-card,
@@ -462,6 +507,7 @@ class AdBlockEngine(
                 [class*="skeleton" i] {
                   background-color: $earlySkeletonBgHex !important;
                   background-image: none !important;
+                  box-shadow: none !important;
                 }
                 ytm-feed-nudge-renderer, feed-nudge-view-model, .feed-nudge, ytm-empty-state-renderer,
                 ytm-search-nudge-renderer, ytm-comments-entry-point-header-renderer {
@@ -1451,6 +1497,35 @@ class AdBlockEngine(
             }
 
             /* Hide mobile web topbar & loading progress bars so native TubeLite header is single and glitch-free */
+            body > header,
+            ytm-app > header,
+            body > #header,
+            ytm-app > #header,
+            body > .header,
+            ytm-app > .header,
+            .header-bar,
+            body > .header-container,
+            ytm-app > .header-container,
+            .topbar,
+            #topbar,
+            ytm-topbar,
+            yt-topbar,
+            ytm-header,
+            ytm-header-bar,
+            [id*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
+            [class*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
+            [class*="topbar" i]:not(#player-container-id):not(#player-container-id *),
+            [id*="topbar" i]:not(#player-container-id):not(#player-container-id *),
+            [class*="skeleton-header" i],
+            [class*="search-skeleton" i],
+            [class*="browse-skeleton" i],
+            #skeleton,
+            .search-skeleton,
+            .browse-skeleton,
+            .home-skeleton,
+            .shorts-skeleton,
+            .skeleton-header,
+            .skeleton-topbar,
             ytm-mobile-topbar-renderer,
             yt-mobile-topbar-renderer,
             ytm-header-bar-renderer,
@@ -1500,6 +1575,7 @@ class AdBlockEngine(
               padding: 0 !important;
               overflow: hidden !important;
               opacity: 0 !important;
+              box-shadow: none !important;
               pointer-events: none !important;
             }
             /* Collapse reserved top padding left behind by the hidden web header */
@@ -1516,10 +1592,32 @@ class AdBlockEngine(
             .feed-filter-chip-bar-container,
             ytm-chip-bar-renderer,
             .rich-grid-chip-bar-wrapper,
-            yt-chip-cloud-renderer {
+            .chip-bar-wrapper,
+            yt-chip-cloud-renderer,
+            ytm-related-chip-cloud-renderer,
+            ytm-search-sub-menu-renderer,
+            yt-search-sub-menu-renderer,
+            [class*="chip-bar" i],
+            [class*="chip-bar" i] > div,
+            [class*="filter-chip" i],
+            [class*="sub-menu" i],
+            [class*="subheader" i],
+            [class*="sub-header" i] {
               top: 0 !important;
               background-color: $bgHex !important;
               background-image: none !important;
+              box-shadow: none !important;
+              border-bottom-color: transparent !important;
+            }
+            tp-yt-paper-spinner,
+            tp-yt-paper-spinner-lite,
+            .ytm-spinner,
+            .spinner {
+              --paper-spinner-color: #0D6EFD !important;
+              --paper-spinner-layer-1-color: #0D6EFD !important;
+              --paper-spinner-layer-2-color: #389BFF !important;
+              border-color: rgba(13, 110, 253, 0.20) !important;
+              border-top-color: #0D6EFD !important;
             }
             .sticky-player,
             #player-container-id {
@@ -1692,7 +1790,17 @@ class AdBlockEngine(
               overflow: hidden !important;
             }
             html[data-tubelite-zoom-active="true"] .html5-video-container {
+              position: absolute !important;
+              inset: 0 !important;
+              top: 0 !important;
+              left: 0 !important;
+              width: 100% !important;
+              height: 100% !important;
+              max-width: none !important;
+              max-height: none !important;
               overflow: visible !important;
+              transform-origin: center center !important;
+              will-change: transform !important;
             }
             html[data-tubelite-zoom-active="true"] ytm-player video,
             html[data-tubelite-zoom-active="true"] #player-container-id video,
@@ -4324,11 +4432,47 @@ class AdBlockEngine(
             reportVideoMenuState();
           }, 1300);
 
+          window.__tubeliteNavigateSpa = function(targetUrl) {
+            try {
+              const u = new URL(targetUrl, location.origin);
+              if (!u.hostname || !u.hostname.endsWith('youtube.com')) return false;
+              const app = document.querySelector('ytm-app');
+              if (!app) return false;
+              const rel = (u.pathname || '/') + (u.search || '') + (u.hash || '');
+              const a = document.createElement('a');
+              a.href = rel;
+              a.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+              app.appendChild(a);
+              const ev = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
+              const notCancelled = a.dispatchEvent(ev);
+              if (a.parentNode) a.parentNode.removeChild(a);
+              return !notCancelled;
+            } catch (_) {
+              return false;
+            }
+          };
+
           window.__tubeliteSyncAll();
           [180, 650, 1800].forEach(ms => setTimeout(recolorYouTubeRedToBlue, ms));
           if (isDedicatedWatchPage()) {
             scheduleWatchKickstarts();
           }
+        })();
+        """.trimIndent()
+    }
+
+    fun buildNavigateSpaScript(url: String): String {
+        val escaped = url
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\n", "")
+            .replace("\r", "")
+        return """
+        (function() {
+          if (typeof window.__tubeliteNavigateSpa === 'function') {
+            return window.__tubeliteNavigateSpa('$escaped');
+          }
+          return false;
         })();
         """.trimIndent()
     }
@@ -4642,6 +4786,7 @@ class AdBlockEngine(
           if (typeof window.__tlApplyZoomFast !== 'function') {
             window.__tlZoomState = window.__tlZoomState || {
               videos: [],
+              containers: [],
               player: null,
               hw: 1,
               hh: 1,
@@ -4655,19 +4800,20 @@ class AdBlockEngine(
               const root = document.documentElement;
               const now = Date.now();
               const isActive = s > 1.005 || Math.abs(px) > 0.001 || Math.abs(py) > 0.001;
-              const stale = !st.videos.length || !st.videos[0] || !st.videos[0].isConnected || (now - st.measuredAt) > 450;
+              const stale = !st.videos.length || !st.videos[0] || !st.videos[0].isConnected ||
+                (st.videos[0].videoWidth || 0) === 0 || (now - st.measuredAt) > 450;
               if (stale) {
                 const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-                const player = (fsEl && fsEl.tagName !== 'VIDEO' ? fsEl : null) ||
-                  document.querySelector('#movie_player') ||
+                const player = document.querySelector('#movie_player') ||
                   document.querySelector('.html5-video-player') ||
+                  (fsEl && fsEl.tagName !== 'VIDEO' ? fsEl : null) ||
                   document.querySelector('ytm-player');
-                const videos = [];
+                const candidates = [];
                 const seen = new Set();
                 function pushVideo(el) {
                   if (el && el.tagName === 'VIDEO' && !seen.has(el)) {
                     seen.add(el);
-                    videos.push(el);
+                    candidates.push(el);
                   }
                 }
                 if (fsEl && fsEl.tagName === 'VIDEO') pushVideo(fsEl);
@@ -4676,11 +4822,27 @@ class AdBlockEngine(
                   player.querySelectorAll('video').forEach(pushVideo);
                 }
                 document.querySelectorAll('ytm-player video, #player-container-id video, #movie_player video, video.html5-main-video').forEach(pushVideo);
-                if (videos.length === 0) pushVideo(document.querySelector('video'));
-                st.videos = videos;
+                if (candidates.length === 0) pushVideo(document.querySelector('video'));
+                candidates.sort(function(a, b) {
+                  const sa = ((a.readyState > 0 && a.videoWidth > 0) ? 4 : 0) + (!a.paused ? 2 : 0) + (a.videoWidth > 0 ? 1 : 0);
+                  const sb = ((b.readyState > 0 && b.videoWidth > 0) ? 4 : 0) + (!b.paused ? 2 : 0) + (b.videoWidth > 0 ? 1 : 0);
+                  return sb - sa;
+                });
+                const containers = [];
+                const seenContainers = new Set();
+                for (let i = 0; i < candidates.length; i++) {
+                  const vc = candidates[i].closest ? candidates[i].closest('.html5-video-container') : null;
+                  if (vc && !seenContainers.has(vc)) {
+                    seenContainers.add(vc);
+                    containers.push(vc);
+                  }
+                }
+                st.videos = candidates;
+                st.containers = containers;
                 st.player = player;
-                const video = videos[0] || null;
-                const host = fsEl || player || document.getElementById('player-container-id') || root;
+                const video = candidates[0] || null;
+                const pc = document.getElementById('player-container-id');
+                const host = (pc && pc.getBoundingClientRect().width > 0 ? pc : null) || fsEl || player || root;
                 const hostRect = host.getBoundingClientRect();
                 const hw = Math.max(hostRect.width || 0, window.innerWidth || 0, 1);
                 const hh = Math.max(hostRect.height || 0, window.innerHeight || 0, 1);
@@ -4711,10 +4873,25 @@ class AdBlockEngine(
                 st.measuredAt = now;
               }
               const videos = st.videos;
+              const containers = st.containers || [];
               if (!isActive) {
                 if (st.active) {
                   st.active = false;
                   root.removeAttribute('data-tubelite-zoom-active');
+                }
+                for (let i = 0; i < containers.length; i++) {
+                  try {
+                    const cs = containers[i].style;
+                    cs.removeProperty('transform');
+                    cs.removeProperty('transform-origin');
+                    cs.removeProperty('transition');
+                    cs.removeProperty('will-change');
+                    cs.removeProperty('width');
+                    cs.removeProperty('height');
+                    cs.removeProperty('top');
+                    cs.removeProperty('left');
+                    cs.removeProperty('overflow');
+                  } catch (_) {}
                 }
                 for (let i = 0; i < videos.length; i++) {
                   try {
@@ -4745,18 +4922,49 @@ class AdBlockEngine(
               const ty = Math.max(-maxTy, Math.min(maxTy, py * st.hh));
               const transformVal = 'translate3d(' + tx.toFixed(1) + 'px, ' + ty.toFixed(1) + 'px, 0) scale(' + s.toFixed(4) + ')';
               const transVal = anim ? 'transform 0.18s cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
-              for (let i = 0; i < videos.length; i++) {
-                const vStyle = videos[i].style;
-                if (vStyle) {
-                  vStyle.setProperty('top', '0px', 'important');
-                  vStyle.setProperty('left', '0px', 'important');
-                  vStyle.setProperty('width', '100%', 'important');
-                  vStyle.setProperty('height', '100%', 'important');
-                  vStyle.setProperty('object-fit', 'contain', 'important');
-                  vStyle.setProperty('transform-origin', 'center center', 'important');
-                  vStyle.setProperty('will-change', 'transform', 'important');
-                  vStyle.setProperty('transition', transVal, 'important');
-                  vStyle.setProperty('transform', transformVal, 'important');
+              if (containers.length > 0) {
+                for (let i = 0; i < containers.length; i++) {
+                  const cs = containers[i].style;
+                  if (cs) {
+                    cs.setProperty('position', 'absolute', 'important');
+                    cs.setProperty('top', '0px', 'important');
+                    cs.setProperty('left', '0px', 'important');
+                    cs.setProperty('width', '100%', 'important');
+                    cs.setProperty('height', '100%', 'important');
+                    cs.setProperty('overflow', 'visible', 'important');
+                    cs.setProperty('transform-origin', 'center center', 'important');
+                    cs.setProperty('will-change', 'transform', 'important');
+                    cs.setProperty('transition', transVal, 'important');
+                    cs.setProperty('transform', transformVal, 'important');
+                  }
+                }
+                for (let i = 0; i < videos.length; i++) {
+                  const vStyle = videos[i].style;
+                  if (vStyle) {
+                    vStyle.setProperty('position', 'absolute', 'important');
+                    vStyle.setProperty('top', '0px', 'important');
+                    vStyle.setProperty('left', '0px', 'important');
+                    vStyle.setProperty('width', '100%', 'important');
+                    vStyle.setProperty('height', '100%', 'important');
+                    vStyle.setProperty('object-fit', 'contain', 'important');
+                    vStyle.removeProperty('transform');
+                    vStyle.removeProperty('transition');
+                  }
+                }
+              } else {
+                for (let i = 0; i < videos.length; i++) {
+                  const vStyle = videos[i].style;
+                  if (vStyle) {
+                    vStyle.setProperty('top', '0px', 'important');
+                    vStyle.setProperty('left', '0px', 'important');
+                    vStyle.setProperty('width', '100%', 'important');
+                    vStyle.setProperty('height', '100%', 'important');
+                    vStyle.setProperty('object-fit', 'contain', 'important');
+                    vStyle.setProperty('transform-origin', 'center center', 'important');
+                    vStyle.setProperty('will-change', 'transform', 'important');
+                    vStyle.setProperty('transition', transVal, 'important');
+                    vStyle.setProperty('transform', transformVal, 'important');
+                  }
                 }
               }
             };
@@ -4773,16 +4981,22 @@ class AdBlockEngine(
         return """
         (function() {
           const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-          const player = (fsEl && fsEl.tagName !== 'VIDEO' ? fsEl : null) ||
-            document.querySelector('#movie_player') ||
+          const player = document.querySelector('#movie_player') ||
             document.querySelector('.html5-video-player') ||
+            (fsEl && fsEl.tagName !== 'VIDEO' ? fsEl : null) ||
             document.querySelector('ytm-player');
-          const video = (fsEl && fsEl.tagName === 'VIDEO' ? fsEl : null) ||
-            (player && (player.querySelector('video.html5-main-video') || player.querySelector('video'))) ||
-            document.querySelector('video.html5-main-video') ||
-            document.querySelector('video');
+          const allVideos = Array.prototype.slice.call(
+            document.querySelectorAll('#movie_player video, .html5-video-player video, ytm-player video, video.html5-main-video, video')
+          );
+          allVideos.sort(function(a, b) {
+            const sa = ((a.readyState > 0 && a.videoWidth > 0) ? 4 : 0) + (!a.paused ? 2 : 0) + (a.videoWidth > 0 ? 1 : 0);
+            const sb = ((b.readyState > 0 && b.videoWidth > 0) ? 4 : 0) + (!b.paused ? 2 : 0) + (b.videoWidth > 0 ? 1 : 0);
+            return sb - sa;
+          });
+          const video = allVideos[0] || (fsEl && fsEl.tagName === 'VIDEO' ? fsEl : null);
           if (!video) return '1.25';
-          const host = fsEl || player || document.getElementById('player-container-id') || document.documentElement;
+          const pc = document.getElementById('player-container-id');
+          const host = (pc && pc.getBoundingClientRect().width > 0 ? pc : null) || fsEl || player || document.documentElement;
           const rect = host.getBoundingClientRect();
           const vw = rect.width || window.innerWidth || 1;
           const vh = rect.height || window.innerHeight || 1;
