@@ -80,6 +80,11 @@ class AdBlockEngine(
             if (path.startsWith("/s/") ||
                 path == "/sw.js" ||
                 path == "/watch" ||
+                path == "/results" ||
+                path == "/shorts" ||
+                path.startsWith("/shorts/") ||
+                path.startsWith("/channel/") ||
+                path.startsWith("/@") ||
                 path == "/get_video_info" ||
                 path == "/api/timedtext" ||
                 path == "/api/stats/playback" ||
@@ -265,8 +270,8 @@ class AdBlockEngine(
         val earlyTextHex = if (isDarkTheme) "#F0F6FF" else "#0B1930"
         val earlySubTextHex = if (isDarkTheme) "#A8C3EA" else "#445D85"
         val earlyChipBg = if (isDarkTheme) "rgba(59, 130, 246, 0.24)" else "rgba(13, 110, 253, 0.13)"
-        val earlyDocBgHex = if (isWatchContainer) "#000000" else earlyBgHex
-        val earlySkeletonBgHex = if (isWatchContainer) "#0D1322" else earlySurfaceHex
+        val earlyDocBgHex = earlyBgHex
+        val earlySkeletonBgHex = earlySurfaceHex
         return """
         (function() {
           if (window.__tubeliteDocStartInstalled) return;
@@ -389,6 +394,7 @@ class AdBlockEngine(
                 ytm-related-chip-cloud-renderer, ytm-search-sub-menu-renderer, yt-search-sub-menu-renderer,
                 [class*="chip-bar" i], [class*="chip-bar" i] > div, [class*="filter-chip" i],
                 [class*="sub-menu" i], [class*="subheader" i], [class*="sub-header" i],
+                ytm-feed-filter-chip-bar-renderer *, ytm-chip-bar-renderer *, ytm-search-sub-menu-renderer *,
                 ytm-watch-metadata, ytm-slim-video-metadata-section-renderer, #below, .watch-below-the-player {
                   background-color: $earlyBgHex !important;
                   background-image: none !important;
@@ -396,6 +402,7 @@ class AdBlockEngine(
                   border-bottom-color: transparent !important;
                   color: $earlyTextHex !important;
                 }
+                header,
                 body > header,
                 ytm-app > header,
                 body > #header,
@@ -411,10 +418,16 @@ class AdBlockEngine(
                 yt-topbar,
                 ytm-header,
                 ytm-header-bar,
+                yt-header-bar,
+                yt-header-view-model,
+                ytm-search-header-renderer,
+                yt-search-header-renderer,
                 [id*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
                 [class*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
                 [class*="topbar" i]:not(#player-container-id):not(#player-container-id *),
                 [id*="topbar" i]:not(#player-container-id):not(#player-container-id *),
+                [class*="masthead" i]:not(#player-container-id):not(#player-container-id *),
+                [id*="masthead" i]:not(#player-container-id):not(#player-container-id *),
                 [class*="skeleton-header" i],
                 [class*="search-skeleton" i],
                 [class*="browse-skeleton" i],
@@ -426,10 +439,13 @@ class AdBlockEngine(
                 .skeleton-header,
                 .skeleton-topbar,
                 ytm-mobile-topbar-renderer,
+                ytm-mobile-topbar-renderer *,
                 yt-mobile-topbar-renderer,
                 ytm-header-bar-renderer,
+                ytm-header-bar-renderer *,
                 tp-yt-app-header,
                 #header-bar,
+                #header-bar *,
                 #masthead,
                 #masthead-container,
                 ytd-masthead,
@@ -437,6 +453,7 @@ class AdBlockEngine(
                 header.mobile-topbar-header,
                 header[role="banner"],
                 .mobile-topbar-header,
+                .mobile-topbar-header *,
                 .mobile-topbar-header-background,
                 .mobile-topbar-header-content,
                 .ytm-topbar-header,
@@ -465,8 +482,7 @@ class AdBlockEngine(
                 .rich-grid-skeleton-header,
                 .chip-bar-skeleton,
                 .watch-skeleton-header,
-                .search-results-skeleton,
-                ::-webkit-scrollbar {
+                .search-results-skeleton {
                   display: none !important;
                   visibility: hidden !important;
                   position: fixed !important;
@@ -480,6 +496,11 @@ class AdBlockEngine(
                   opacity: 0 !important;
                   box-shadow: none !important;
                   pointer-events: none !important;
+                }
+                ::-webkit-scrollbar {
+                  display: none !important;
+                  width: 0 !important;
+                  height: 0 !important;
                 }
                 ytm-app, #app, .page-container, ytm-browse, ytm-search {
                   padding-top: 0 !important;
@@ -1181,7 +1202,7 @@ class AdBlockEngine(
         val textHex = if (isDarkTheme) "#F0F6FF" else "#0B1930"
         val subTextHex = if (isDarkTheme) "#A8C3EA" else "#445D85"
 
-        val shellBgHex = if (isWatchWebView) "#000000" else bgHex
+        val shellBgHex = bgHex
 
         return """
         (function() {
@@ -1497,6 +1518,7 @@ class AdBlockEngine(
             }
 
             /* Hide mobile web topbar & loading progress bars so native TubeLite header is single and glitch-free */
+            header,
             body > header,
             ytm-app > header,
             body > #header,
@@ -1512,10 +1534,16 @@ class AdBlockEngine(
             yt-topbar,
             ytm-header,
             ytm-header-bar,
+            yt-header-bar,
+            yt-header-view-model,
+            ytm-search-header-renderer,
+            yt-search-header-renderer,
             [id*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
             [class*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
             [class*="topbar" i]:not(#player-container-id):not(#player-container-id *),
             [id*="topbar" i]:not(#player-container-id):not(#player-container-id *),
+            [class*="masthead" i]:not(#player-container-id):not(#player-container-id *),
+            [id*="masthead" i]:not(#player-container-id):not(#player-container-id *),
             [class*="skeleton-header" i],
             [class*="search-skeleton" i],
             [class*="browse-skeleton" i],
@@ -1527,10 +1555,13 @@ class AdBlockEngine(
             .skeleton-header,
             .skeleton-topbar,
             ytm-mobile-topbar-renderer,
+            ytm-mobile-topbar-renderer *,
             yt-mobile-topbar-renderer,
             ytm-header-bar-renderer,
+            ytm-header-bar-renderer *,
             tp-yt-app-header,
             #header-bar,
+            #header-bar *,
             #masthead,
             #masthead-container,
             ytd-masthead,
@@ -1538,6 +1569,7 @@ class AdBlockEngine(
             header.mobile-topbar-header,
             header[role="banner"],
             .mobile-topbar-header,
+            .mobile-topbar-header *,
             .mobile-topbar-header-background,
             .mobile-topbar-header-content,
             .ytm-topbar-header,
@@ -1588,14 +1620,17 @@ class AdBlockEngine(
               margin-top: 0 !important;
             }
             ytm-feed-filter-chip-bar-renderer,
+            ytm-feed-filter-chip-bar-renderer *,
             .chip-bar-container,
             .feed-filter-chip-bar-container,
             ytm-chip-bar-renderer,
+            ytm-chip-bar-renderer *,
             .rich-grid-chip-bar-wrapper,
             .chip-bar-wrapper,
             yt-chip-cloud-renderer,
             ytm-related-chip-cloud-renderer,
             ytm-search-sub-menu-renderer,
+            ytm-search-sub-menu-renderer *,
             yt-search-sub-menu-renderer,
             [class*="chip-bar" i],
             [class*="chip-bar" i] > div,
@@ -4436,17 +4471,20 @@ class AdBlockEngine(
             try {
               const u = new URL(targetUrl, location.origin);
               if (!u.hostname || !u.hostname.endsWith('youtube.com')) return false;
-              const app = document.querySelector('ytm-app');
-              if (!app) return false;
               const rel = (u.pathname || '/') + (u.search || '') + (u.hash || '');
+              const targetKey = (u.pathname || '/') + (u.search || '');
+              const beforeKey = (location.pathname || '/') + (location.search || '');
+              if (targetKey === beforeKey) return false;
+              const app = document.querySelector('ytm-app') || document.body;
+              if (!app) return false;
               const a = document.createElement('a');
-              a.href = rel;
-              a.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+              a.setAttribute('href', rel);
+              a.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;';
               app.appendChild(a);
-              const ev = new MouseEvent('click', { bubbles: true, cancelable: true, view: window });
-              const notCancelled = a.dispatchEvent(ev);
+              a.click();
               if (a.parentNode) a.parentNode.removeChild(a);
-              return !notCancelled;
+              const afterKey = (location.pathname || '/') + (location.search || '');
+              return afterKey !== beforeKey;
             } catch (_) {
               return false;
             }

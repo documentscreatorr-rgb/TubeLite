@@ -162,6 +162,16 @@ class WatchMiniPlayerController(
     private var dragEndY = 0f
     private var dragEndW = 0
     private var dragEndH = 0
+    private var portraitBottomInsetPx = 0
+
+    fun updatePortraitBottomInset(insetPx: Int) {
+        val next = insetPx.coerceAtLeast(0)
+        if (portraitBottomInsetPx == next) return
+        portraitBottomInsetPx = next
+        if (state == WatchPlayerState.EXPANDED && morphAnimator == null && !interactiveDragStarted) {
+            applyExpandedCardLayout(clearTransform = false)
+        }
+    }
 
     private val density: Float get() = activity.resources.displayMetrics.density
     private fun dp(value: Int): Int = (value * density).roundToInt()
@@ -342,6 +352,7 @@ class WatchMiniPlayerController(
         }
 
         state = WatchPlayerState.MINI
+        updateSurfaceBackgroundForState()
         host.onWatchVideoMenuOpenChanged(false)
         host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
 
@@ -395,6 +406,7 @@ class WatchMiniPlayerController(
         }
 
         state = WatchPlayerState.EXPANDED
+        updateSurfaceBackgroundForState()
         binding.miniTouchOverlay.isVisible = false
         binding.miniControlsOverlay.isVisible = false
         binding.miniPlayerProgress.isVisible = false
@@ -573,7 +585,14 @@ class WatchMiniPlayerController(
             safeEvalJs(adBlockEngine.buildStopWatchPlaybackScript())
             runCatching {
                 binding.watchWebView.stopLoading()
-                binding.watchWebView.loadUrl("about:blank")
+                val blankHex = if (isDarkMode()) "#0B1F42" else "#E4EEFF"
+                binding.watchWebView.loadDataWithBaseURL(
+                    "https://m.youtube.com/",
+                    "<!doctype html><html><body style='margin:0;padding:0;background:$blankHex;'></body></html>",
+                    "text/html",
+                    "utf-8",
+                    null
+                )
             }
         }
 
@@ -585,7 +604,6 @@ class WatchMiniPlayerController(
                 .scaleY(0.86f)
                 .alpha(0f)
                 .setDuration(150L)
-                .withLayer()
                 .withEndAction {
                     card.isVisible = false
                     card.scaleX = 1f
@@ -627,6 +645,7 @@ class WatchMiniPlayerController(
                 )
             }
             state = WatchPlayerState.PIP
+            updateSurfaceBackgroundForState()
             controlsVisible = false
             binding.miniTouchOverlay.isVisible = false
             binding.miniControlsOverlay.isVisible = false
@@ -939,7 +958,7 @@ class WatchMiniPlayerController(
         if (isWebViewAlive) return
         val webView = binding.watchWebView
         isWebViewAlive = true
-        webView.setBackgroundColor(android.graphics.Color.BLACK)
+        updateSurfaceBackgroundForState()
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
         webView.overScrollMode = View.OVER_SCROLL_NEVER
@@ -1148,6 +1167,13 @@ class WatchMiniPlayerController(
                 detail: RenderProcessGoneDetail?
             ): Boolean {
                 isWebViewAlive = false
+                if (view != null) {
+                    runCatching {
+                        view.stopLoading()
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        view.destroy()
+                    }
+                }
                 close(animate = false)
                 host.onWatchRendererRecovered()
                 return true
@@ -1204,11 +1230,8 @@ class WatchMiniPlayerController(
     }
 
     private fun availableFullHForExpand(): Int {
-        return if (host.isLandscapeWatchActive() || host.isFullscreenActive()) {
-            availableFullH()
-        } else {
-            availableAboveNavH()
-        }
+        val inset = if (host.isLandscapeWatchActive() || host.isFullscreenActive()) 0 else portraitBottomInsetPx
+        return (availableFullH() - inset).coerceAtLeast(dp(240))
     }
 
     private data class MiniRect(val width: Int, val height: Int, val x: Float, val y: Float)
@@ -1279,7 +1302,25 @@ class WatchMiniPlayerController(
         binding.watchWebView.scaleY = (cardHeightPx.toFloat() / logicalH).coerceIn(0.05f, 6f)
     }
 
+    private fun updateSurfaceBackgroundForState() {
+        val portraitExpanded = state == WatchPlayerState.EXPANDED &&
+            !host.isLandscapeWatchActive() &&
+            !host.isFullscreenActive()
+        val bgColor = if (portraitExpanded) {
+            ContextCompat.getColor(activity, R.color.yt_bg)
+        } else {
+            android.graphics.Color.BLACK
+        }
+        binding.miniPlayerCard.setCardBackgroundColor(bgColor)
+        binding.miniVideoContainer.setBackgroundColor(bgColor)
+        binding.watchZoomContainer.setBackgroundColor(bgColor)
+        if (isWebViewAlive) {
+            binding.watchWebView.setBackgroundColor(bgColor)
+        }
+    }
+
     private fun applyExpandedCardLayout(clearTransform: Boolean) {
+        updateSurfaceBackgroundForState()
         val card = binding.miniPlayerCard
         card.radius = 0f
         card.strokeWidth = 0
@@ -1294,14 +1335,10 @@ class WatchMiniPlayerController(
         lp.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
         lp.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
         lp.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-        if (host.isLandscapeWatchActive() || host.isFullscreenActive()) {
-            lp.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-            lp.bottomToTop = ConstraintLayout.LayoutParams.UNSET
-        } else {
-            lp.bottomToBottom = ConstraintLayout.LayoutParams.UNSET
-            lp.bottomToTop = R.id.navDivider
-        }
-        lp.setMargins(0, 0, 0, 0)
+        lp.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+        lp.bottomToTop = ConstraintLayout.LayoutParams.UNSET
+        val bottomMargin = if (host.isLandscapeWatchActive() || host.isFullscreenActive()) 0 else portraitBottomInsetPx
+        lp.setMargins(0, 0, 0, bottomMargin)
         card.layoutParams = lp
         binding.miniTouchOverlay.isVisible = false
         binding.miniControlsOverlay.isVisible = false
@@ -1310,6 +1347,7 @@ class WatchMiniPlayerController(
     }
 
     private fun applyMiniCardRestLayout() {
+        updateSurfaceBackgroundForState()
         val card = binding.miniPlayerCard
         val parentW = availableParentW()
         val aboveNavH = availableAboveNavH()
@@ -1511,7 +1549,6 @@ class WatchMiniPlayerController(
                                 .translationX(targetX)
                                 .alpha(0f)
                                 .setDuration(170L)
-                                .withLayer()
                                 .withEndAction {
                                     card.alpha = 1f
                                     close(animate = false)
@@ -1526,7 +1563,6 @@ class WatchMiniPlayerController(
                                 .translationX(snapX)
                                 .setInterpolator(DecelerateInterpolator())
                                 .setDuration(190L)
-                                .withLayer()
                                 .start()
                         }
                         dragging = false
@@ -1549,14 +1585,13 @@ class WatchMiniPlayerController(
         if (controlsVisible) {
             overlay.alpha = 0f
             overlay.isVisible = true
-            overlay.animate().alpha(1f).setDuration(120L).withLayer().start()
+            overlay.animate().alpha(1f).setDuration(120L).start()
             updateTimeUi()
             if (isPlaying) scheduleAutoHideControls()
         } else if (overlay.isVisible) {
             overlay.animate()
                 .alpha(0f)
                 .setDuration(140L)
-                .withLayer()
                 .withEndAction {
                     if (!controlsVisible) overlay.isVisible = false
                 }

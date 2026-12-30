@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.Network
@@ -235,6 +236,8 @@ class MainActivity :
         if (isSubscriptionsVisible) ensureSubscriptionsFragment(commitNow = true)
 
         applyAppSettingsToUi(repository.appSettings.value)
+        syncBottomBarVisibility()
+        syncRootContainerBackground()
 
         when {
             isSubscriptionsVisible -> {
@@ -312,19 +315,48 @@ class MainActivity :
         controller.isAppearanceLightNavigationBars = !dark
     }
 
+    private fun syncBottomBarVisibility() {
+        if (!::binding.isInitialized) return
+        val hideBottomBar = isFullscreen || isLandscapeWatch || isInPipModeSafe() || isWatchExpanded()
+        binding.bottomNavigation.isVisible = !hideBottomBar
+        binding.navDivider.isVisible = !hideBottomBar
+    }
+
+    private fun syncRootContainerBackground() {
+        if (!::binding.isInitialized) return
+        val useBlackSurface = isFullscreen || isLandscapeWatch || isInPipModeSafe()
+        binding.rootContainer.setBackgroundColor(
+            if (useBlackSurface) Color.BLACK else ContextCompat.getColor(this, R.color.yt_bg)
+        )
+    }
+
     private fun applyWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, windowInsets ->
-            if (isFullscreen || isLandscapeWatch || isInPipModeSafe()) {
-                binding.rootContainer.updatePadding(top = 0, left = 0, right = 0)
+            if (isInPipModeSafe()) {
+                binding.rootContainer.updatePadding(top = 0, left = 0, right = 0, bottom = 0)
+                binding.bottomNavigation.updatePadding(bottom = 0)
+            } else if (isFullscreen || isLandscapeWatch) {
+                val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+                binding.rootContainer.updatePadding(
+                    top = cutout.top,
+                    left = cutout.left,
+                    right = cutout.right,
+                    bottom = cutout.bottom
+                )
                 binding.bottomNavigation.updatePadding(bottom = 0)
             } else {
                 val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+                val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
                 binding.rootContainer.updatePadding(
-                    top = systemBars.top,
-                    left = systemBars.left,
-                    right = systemBars.right
+                    top = maxOf(systemBars.top, cutout.top),
+                    left = maxOf(systemBars.left, cutout.left),
+                    right = maxOf(systemBars.right, cutout.right),
+                    bottom = 0
                 )
                 binding.bottomNavigation.updatePadding(bottom = systemBars.bottom)
+                if (::watchMiniPlayerController.isInitialized) {
+                    watchMiniPlayerController.updatePortraitBottomInset(systemBars.bottom)
+                }
             }
             windowInsets
         }
@@ -1076,8 +1108,8 @@ class MainActivity :
         showWebViewContent(animate = false)
         selectBottomNavProgrammatically(R.id.nav_home)
         updateTopHeaderForUrl(targetSearchUrl)
-        closeSearchOverlay()
         navigateUrlSmoothly(targetSearchUrl)
+        closeSearchOverlay()
     }
 
     private fun showKeyboard(view: View) {
@@ -1278,6 +1310,8 @@ class MainActivity :
             settings.swipeRefreshEnabled && !isLibraryVisible && !isSubscriptionsVisible && !isFullscreen && !isLandscapeWatch && !isWatchExpanded()
         binding.bottomNavigation.menu.findItem(R.id.nav_shorts)?.isVisible =
             !settings.hideShortsEnabled
+        syncBottomBarVisibility()
+        syncRootContainerBackground()
         updateKeepScreenOnFlag()
     }
 
@@ -1414,17 +1448,21 @@ class MainActivity :
 
     private fun navigateUrlSmoothly(url: String) {
         if (!isWebViewAlive) return
+        val normalized = YoutubeUrlHelper.normalizeToMobileUrl(url)
+        val regionized = YoutubeUrlHelper.applyRegionParam(
+            normalized,
+            repository.appSettings.value.preferredRegionCode
+        )
+        if (YoutubeUrlHelper.detectRoute(regionized) == AppRoute.SEARCH) {
+            loadUrlInWebView(regionized)
+            return
+        }
         val currentLoaded = binding.webView.url
         if (!hasMainFrameError &&
             !currentLoaded.isNullOrBlank() &&
             currentLoaded.contains("youtube.com", ignoreCase = true) &&
             YoutubeUrlHelper.isInternalUrl(url)
         ) {
-            val normalized = YoutubeUrlHelper.normalizeToMobileUrl(url)
-            val regionized = YoutubeUrlHelper.applyRegionParam(
-                normalized,
-                repository.appSettings.value.preferredRegionCode
-            )
             binding.webView.alpha = 1f
             binding.offlineOverlay.root.isVisible = false
             binding.swipeRefreshLayout.isVisible = true
@@ -1437,7 +1475,7 @@ class MainActivity :
                 }
             }
         } else {
-            loadUrlInWebView(url)
+            loadUrlInWebView(regionized)
         }
     }
 
@@ -1544,8 +1582,8 @@ class MainActivity :
         )
         binding.fullscreenContainer.isVisible = true
         binding.topHeaderBar.isVisible = false
-        binding.bottomNavigation.isVisible = false
-        binding.navDivider.isVisible = false
+        syncBottomBarVisibility()
+        syncRootContainerBackground()
         binding.pageProgressBar.isVisible = false
         binding.incognitoBanner.isVisible = false
         binding.swipeRefreshLayout.isEnabled = false
@@ -1606,8 +1644,8 @@ class MainActivity :
         updateLandscapeWatchState()
 
         if (!isLandscapeWatch) {
-            binding.bottomNavigation.isVisible = !isInPipModeSafe()
-            binding.navDivider.isVisible = !isInPipModeSafe()
+            syncBottomBarVisibility()
+            syncRootContainerBackground()
             binding.incognitoBanner.isVisible =
                 repository.appSettings.value.incognitoModeEnabled && !isInPipModeSafe() && !isWatchExpanded()
             binding.swipeRefreshLayout.isEnabled =
@@ -1633,6 +1671,7 @@ class MainActivity :
             suppressLandscapeWatchUntilMs = 0L
         }
         updateLandscapeWatchState(newConfig.orientation)
+        ViewCompat.requestApplyInsets(binding.rootContainer)
         if (::landscapeZoomController.isInitialized && (isFullscreen || isLandscapeWatch)) {
             mainHandler.postDelayed({
                 if (!isFinishing && !isDestroyed && ::landscapeZoomController.isInitialized && landscapeZoomController.isActive) {
@@ -1653,26 +1692,22 @@ class MainActivity :
         val next = !isFullscreen &&
             !suppressed &&
             !isInPipModeSafe() &&
-            !isLibraryVisible &&
-            !isSubscriptionsVisible &&
             watchExpanded &&
             (isWatchFullscreenForced || orientation == Configuration.ORIENTATION_LANDSCAPE)
 
         if (next != isLandscapeWatch) {
             isLandscapeWatch = next
             val controller = WindowCompat.getInsetsController(window, binding.rootContainer)
+            syncBottomBarVisibility()
+            syncRootContainerBackground()
             if (next) {
                 binding.topHeaderBar.visibility = View.INVISIBLE
-                binding.bottomNavigation.isVisible = false
-                binding.navDivider.isVisible = false
                 binding.incognitoBanner.isVisible = false
                 binding.swipeRefreshLayout.isEnabled = false
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else if (!isFullscreen && !isInPipModeSafe()) {
-                binding.bottomNavigation.isVisible = true
-                binding.navDivider.isVisible = true
                 binding.incognitoBanner.isVisible =
                     repository.appSettings.value.incognitoModeEnabled && !isWatchExpanded()
                 binding.swipeRefreshLayout.isEnabled =
@@ -1690,6 +1725,8 @@ class MainActivity :
             updateKeepScreenOnFlag()
             ViewCompat.requestApplyInsets(binding.rootContainer)
         } else if (isWatchActive()) {
+            syncBottomBarVisibility()
+            syncRootContainerBackground()
             watchMiniPlayerController.updateExpandedBoundsForOrientation()
         }
         syncZoomControllerAvailability(showHudImmediately = next && !isFullscreen)
@@ -1931,10 +1968,10 @@ class MainActivity :
 
         val watchActive = isWatchActive()
         val hideChrome = isInPictureInPictureMode || isFullscreen || isLandscapeWatch
-        binding.bottomNavigation.isVisible = !hideChrome
-        binding.navDivider.isVisible = !hideChrome
+        syncBottomBarVisibility()
+        syncRootContainerBackground()
         binding.incognitoBanner.isVisible =
-            !hideChrome && repository.appSettings.value.incognitoModeEnabled
+            !hideChrome && !isWatchExpanded() && repository.appSettings.value.incognitoModeEnabled
         binding.pageProgressBar.isVisible = false
 
         if (isInPictureInPictureMode) {
@@ -2278,6 +2315,7 @@ class MainActivity :
     override fun onWatchRendererRecovered() {
         if (!isFinishing && !isDestroyed) {
             showSnackbar(getString(R.string.msg_renderer_recovered))
+            recreate()
         }
     }
 

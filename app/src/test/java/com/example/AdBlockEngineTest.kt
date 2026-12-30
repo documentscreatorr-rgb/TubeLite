@@ -241,4 +241,33 @@ class AdBlockEngineTest {
         assertTrue(spaNav.contains("__tubeliteNavigateSpa"))
         assertTrue(spaNav.contains("https://m.youtube.com/results?search_query=1921%20movie"))
     }
+
+    @Test
+    fun `search results fast-allow and portrait watch keeps blueish shell below black player`() {
+        val engine = AdBlockEngine(isEnabled = true)
+
+        assertFalse(engine.shouldBlockRequest("https://m.youtube.com/results?search_query=1921+movie"))
+        assertFalse(engine.shouldBlockRequest("https://m.youtube.com/shorts/abc123"))
+        assertFalse(engine.shouldBlockRequest("https://m.youtube.com/@ShemarooFilmiGaane"))
+
+        val watchDocStart = engine.buildDocumentStartAdBlockScript(
+            initialAdBlockEnabled = true,
+            isWatchContainer = true,
+            initialPlaybackInFeeds = false,
+            isDarkTheme = false
+        )
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = false,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        assertTrue(watchDocStart.contains("document.documentElement.style.setProperty('background-color', '#E4EEFF', 'important')"))
+        assertTrue(watchDocStart.contains("#player-container-id, .player-container, #player, #movie_player, .html5-video-player, ytm-player"))
+        assertTrue(watchDocStart.contains("::-webkit-scrollbar {"))
+        assertFalse(watchDocStart.contains(".search-results-skeleton,\n"))
+        assertTrue(watchScript.contains("background-color: #E4EEFF !important;"))
+        assertTrue(watchScript.contains("background-color: #000000 !important;"))
+        assertTrue(watchScript.contains("return afterKey !== beforeKey;"))
+    }
 }

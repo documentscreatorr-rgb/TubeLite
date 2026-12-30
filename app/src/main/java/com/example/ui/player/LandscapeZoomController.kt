@@ -276,7 +276,6 @@ class LandscapeZoomController(
                 .scaleY(1f)
                 .setInterpolator(DecelerateInterpolator())
                 .setDuration(110L)
-                .withLayer()
                 .start()
         } else {
             binding.zoomHudRoot.alpha = 1f
@@ -300,7 +299,6 @@ class LandscapeZoomController(
             .scaleX(0.95f)
             .scaleY(0.95f)
             .setDuration(190L)
-            .withLayer()
             .withEndAction {
                 binding.tvZoomStatusBadge.isVisible = false
                 binding.zoomHudRoot.isVisible = false
