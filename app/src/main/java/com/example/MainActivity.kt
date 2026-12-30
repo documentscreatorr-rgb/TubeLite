@@ -103,6 +103,7 @@ class MainActivity :
     private var isFullscreen = false
     private var isFullscreenFromWatch = false
     private var isLandscapeWatch = false
+    private var isWatchFullscreenForced = false
     private var isLibraryVisible = false
     private var isSubscriptionsVisible = false
     private var isSearchOverlayVisible = false
@@ -118,6 +119,8 @@ class MainActivity :
     private var suppressNavSelection = false
     private var isWebViewAlive = false
     private var hasInjectedCurrentLoad = false
+    private var webCommitVisible = false
+    private val webRevealRunnable = Runnable { revealBrowseWebView(immediate = false) }
     private var lastPipParamsSignature: String? = null
 
     private var currentVideoUrl: String = YoutubeUrlHelper.HOME_URL
@@ -212,7 +215,7 @@ class MainActivity :
         )
         isPipReceiverRegistered = true
 
-        mainHandler.postDelayed(splashFallbackRunnable, 1400L)
+        mainHandler.postDelayed(splashFallbackRunnable, 1600L)
 
         val initialUrl = extractIncomingUrl(intent) ?: YoutubeUrlHelper.HOME_URL
         if (savedInstanceState != null) {
@@ -326,6 +329,15 @@ class MainActivity :
             }
             windowInsets
         }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.searchOverlay.root) { _, windowInsets ->
+            val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val extra = (16 * resources.displayMetrics.density).toInt()
+            binding.searchOverlay.rvSearchSuggestions.updatePadding(
+                bottom = ime.bottom.coerceAtLeast(systemBars.bottom) + extra
+            )
+            windowInsets
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -344,6 +356,7 @@ class MainActivity :
             webView,
             !repository.appSettings.value.incognitoModeEnabled
         )
+        WatchMiniPlayerController.syncYoutubeThemeCookie(cookieManager, isDarkModeActive())
 
         with(webView.settings) {
             javaScriptEnabled = true
@@ -467,6 +480,9 @@ class MainActivity :
                 super.onPageStarted(view, url, favicon)
                 hasMainFrameError = false
                 hasInjectedCurrentLoad = false
+                if (!url.isNullOrBlank() && url != "about:blank") {
+                    maskBrowseWebViewForNavigation()
+                }
                 binding.pageProgressBar.isVisible =
                     !isLibraryVisible && !isSubscriptionsVisible && !isFullscreen && !isWatchExpanded()
                 binding.pageProgressBar.progress = 15
@@ -490,14 +506,18 @@ class MainActivity :
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
+                webCommitVisible = true
                 if (!hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
-                    injectAdBlockAndCleanup()
+                    injectAdBlockAndCleanup(revealOnDone = true)
+                } else {
+                    revealBrowseWebView(immediate = false)
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                webCommitVisible = true
                 binding.swipeRefreshLayout.isRefreshing = false
                 binding.pageProgressBar.isVisible = false
                 if (!hasMainFrameError && !isLibraryVisible && !isSubscriptionsVisible) {
@@ -506,9 +526,11 @@ class MainActivity :
                 }
                 if (!hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
-                    injectAdBlockAndCleanup()
+                    injectAdBlockAndCleanup(revealOnDone = true)
                 } else {
-                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();")
+                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();") {
+                        revealBrowseWebView(immediate = false)
+                    }
                     syncSubscriptionsToWebView()
                     if (isWatchActive()) {
                         safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
@@ -585,9 +607,10 @@ class MainActivity :
                 binding.pageProgressBar.setProgressCompat(newProgress, true)
                 if (newProgress >= 12 && !hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
-                    injectAdBlockAndCleanup()
+                    injectAdBlockAndCleanup(revealOnDone = webCommitVisible)
                 }
-                if (newProgress >= 35 && hasInjectedCurrentLoad) {
+                if (newProgress >= 45 && webCommitVisible && hasInjectedCurrentLoad) {
+                    revealBrowseWebView(immediate = false)
                     dismissSplash()
                 }
             }
@@ -622,6 +645,32 @@ class MainActivity :
         }
     }
 
+    private fun maskBrowseWebViewForNavigation() {
+        if (!isWebViewAlive || isLibraryVisible || isSubscriptionsVisible || isFullscreen) return
+        webCommitVisible = false
+        mainHandler.removeCallbacks(webRevealRunnable)
+        binding.webView.animate().cancel()
+        binding.webView.alpha = 0f
+        mainHandler.postDelayed(webRevealRunnable, 380L)
+    }
+
+    private fun revealBrowseWebView(immediate: Boolean) {
+        mainHandler.removeCallbacks(webRevealRunnable)
+        if (!isWebViewAlive || isFinishing || isDestroyed) return
+        val wv = binding.webView
+        if (wv.alpha >= 0.99f) return
+        wv.animate().cancel()
+        if (immediate) {
+            wv.alpha = 1f
+        } else {
+            wv.animate()
+                .alpha(1f)
+                .setDuration(75L)
+                .withLayer()
+                .start()
+        }
+    }
+
     private fun safeEvalJs(script: String, callback: ((String?) -> Unit)? = null) {
         if (!isWebViewAlive || isFinishing || isDestroyed) return
         runCatching {
@@ -629,15 +678,20 @@ class MainActivity :
         }
     }
 
-    private fun injectAdBlockAndCleanup() {
+    private fun injectAdBlockAndCleanup(revealOnDone: Boolean = false) {
         val script = adBlockEngine.buildInjectionScript(
             isDarkTheme = isDarkModeActive(),
             settings = repository.appSettings.value,
             isWatchWebView = false
         )
         safeEvalJs(script) {
-            if (!isFinishing && !isDestroyed && isWebViewAlive && binding.webView.progress >= 35) {
-                dismissSplash()
+            if (!isFinishing && !isDestroyed && isWebViewAlive) {
+                if (revealOnDone || webCommitVisible) {
+                    revealBrowseWebView(immediate = false)
+                }
+                if (webCommitVisible && binding.webView.progress >= 45) {
+                    dismissSplash()
+                }
             }
         }
         syncSubscriptionsToWebView()
@@ -658,18 +712,57 @@ class MainActivity :
         safeEvalJs(adBlockEngine.buildSyncSubscriptionsScript(subscribedChannelKeys))
     }
 
+    private fun applyZoomToCustomView(
+        view: View,
+        scale: Float,
+        panNormX: Float,
+        panNormY: Float,
+        animated: Boolean
+    ) {
+        val w = view.width.takeIf { it > 0 } ?: binding.fullscreenContainer.width
+        val h = view.height.takeIf { it > 0 } ?: binding.fullscreenContainer.height
+        val safeScale = scale.coerceIn(1.0f, 4.0f)
+        val isIdentity = safeScale <= 1.005f && kotlin.math.abs(panNormX) <= 0.001f && kotlin.math.abs(panNormY) <= 0.001f
+        view.pivotX = w * 0.5f
+        view.pivotY = h * 0.5f
+        val maxTx = ((w * safeScale - w) * 0.5f).coerceAtLeast(0f)
+        val maxTy = ((h * safeScale - h) * 0.5f).coerceAtLeast(0f)
+        val tx = if (isIdentity) 0f else (panNormX * w).coerceIn(-maxTx, maxTx)
+        val ty = if (isIdentity) 0f else (panNormY * h).coerceIn(-maxTy, maxTy)
+        view.animate().cancel()
+        if (animated) {
+            view.animate()
+                .scaleX(safeScale)
+                .scaleY(safeScale)
+                .translationX(tx)
+                .translationY(ty)
+                .setDuration(170L)
+                .withLayer()
+                .start()
+        } else {
+            view.scaleX = safeScale
+            view.scaleY = safeScale
+            view.translationX = tx
+            view.translationY = ty
+        }
+    }
+
     private fun setupLandscapeZoom() {
         landscapeZoomController = LandscapeZoomController(
             binding = binding.landscapeZoomHud,
             onApplyZoomToWeb = { scale, panNormX, panNormY, animated ->
-                if (isWatchActive()) {
+                val cv = customView
+                if (isFullscreen && cv != null) {
+                    applyZoomToCustomView(cv, scale, panNormX, panNormY, animated)
+                }
+                if (isWatchActive() && (isLandscapeWatch || isFullscreenFromWatch)) {
                     watchMiniPlayerController.applyZoomToWeb(scale, panNormX, panNormY, animated)
                 } else {
                     safeEvalJs(adBlockEngine.buildSetVideoZoomScript(scale, panNormX, panNormY, animated))
                 }
             },
             onQueryFillScale = { callback ->
-                if (isWatchActive()) {
+                if (isWatchActive() && (isLandscapeWatch || isFullscreenFromWatch)) {
                     watchMiniPlayerController.queryZoomFillScale(callback)
                 } else {
                     safeEvalJs(adBlockEngine.buildQueryZoomFillScaleScript()) { raw ->
@@ -939,7 +1032,14 @@ class MainActivity :
 
     private fun openSearchOverlay(initialQuery: String) {
         isSearchOverlayVisible = true
+        binding.searchOverlay.root.animate().cancel()
+        binding.searchOverlay.root.alpha = 0f
         binding.searchOverlay.root.isVisible = true
+        binding.searchOverlay.root.animate()
+            .alpha(1f)
+            .setDuration(90L)
+            .withLayer()
+            .start()
         binding.searchOverlay.etSearchQuery.setText(initialQuery)
         binding.searchOverlay.etSearchQuery.setSelection(initialQuery.length)
         binding.searchOverlay.btnSearchClear.isVisible = initialQuery.isNotEmpty()
@@ -958,7 +1058,9 @@ class MainActivity :
         isSearchOverlayVisible = false
         searchFetchJob?.cancel()
         hideKeyboard(binding.searchOverlay.etSearchQuery)
+        binding.searchOverlay.root.animate().cancel()
         binding.searchOverlay.root.isVisible = false
+        binding.searchOverlay.root.alpha = 1f
     }
 
     private fun scheduleLiveSuggestionsFetch(query: String) {
@@ -1111,6 +1213,14 @@ class MainActivity :
                 }
                 if (isFullscreen) {
                     exitFullscreenMode()
+                    return
+                }
+                if (isWatchFullscreenForced) {
+                    watchMiniPlayerController.exitSimulatedFullscreen()
+                    isWatchFullscreenForced = false
+                    suppressLandscapeWatchUntilMs = System.currentTimeMillis() + 700L
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    updateLandscapeWatchState()
                     return
                 }
                 if (isWatchExpanded()) {
@@ -1325,6 +1435,7 @@ class MainActivity :
             normalized,
             repository.appSettings.value.preferredRegionCode
         )
+        maskBrowseWebViewForNavigation()
         binding.offlineOverlay.root.isVisible = false
         binding.swipeRefreshLayout.isVisible = true
         binding.webView.loadUrl(regionized)
@@ -1341,7 +1452,7 @@ class MainActivity :
 
         if (animate && wasOverlay) {
             if (wasLibrary) {
-                binding.libraryContainer.animate().alpha(0f).setDuration(120L).withEndAction {
+                binding.libraryContainer.animate().alpha(0f).setDuration(120L).withLayer().withEndAction {
                     binding.libraryContainer.isVisible = false
                     binding.libraryContainer.alpha = 1f
                 }.start()
@@ -1349,7 +1460,7 @@ class MainActivity :
                 binding.libraryContainer.isVisible = false
             }
             if (wasSubs) {
-                binding.subscriptionsContainer.animate().alpha(0f).setDuration(120L).withEndAction {
+                binding.subscriptionsContainer.animate().alpha(0f).setDuration(120L).withLayer().withEndAction {
                     binding.subscriptionsContainer.isVisible = false
                     binding.subscriptionsContainer.alpha = 1f
                 }.start()
@@ -1359,7 +1470,7 @@ class MainActivity :
             val targetView = if (hasMainFrameError) binding.offlineOverlay.root else binding.swipeRefreshLayout
             targetView.alpha = 0f
             targetView.isVisible = true
-            targetView.animate().alpha(1f).setDuration(130L).start()
+            targetView.animate().alpha(1f).setDuration(130L).withLayer().start()
         } else {
             binding.libraryContainer.isVisible = false
             binding.subscriptionsContainer.isVisible = false
@@ -1406,7 +1517,7 @@ class MainActivity :
             binding.offlineOverlay.root.isVisible = false
             binding.libraryContainer.alpha = 0f
             binding.libraryContainer.isVisible = true
-            binding.libraryContainer.animate().alpha(1f).setDuration(130L).start()
+            binding.libraryContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
         } else {
             binding.libraryContainer.alpha = 1f
             binding.libraryContainer.isVisible = true
@@ -1432,7 +1543,7 @@ class MainActivity :
             binding.offlineOverlay.root.isVisible = false
             binding.subscriptionsContainer.alpha = 0f
             binding.subscriptionsContainer.isVisible = true
-            binding.subscriptionsContainer.animate().alpha(1f).setDuration(130L).start()
+            binding.subscriptionsContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
         } else {
             binding.subscriptionsContainer.alpha = 1f
             binding.subscriptionsContainer.isVisible = true
@@ -1455,6 +1566,7 @@ class MainActivity :
         binding.splashOverlay.root.animate()
             .alpha(0f)
             .setDuration(140L)
+            .withLayer()
             .withEndAction {
                 if (!isFinishing && !isDestroyed) {
                     binding.splashOverlay.root.isVisible = false
@@ -1513,8 +1625,16 @@ class MainActivity :
         if (::landscapeLockController.isInitialized && landscapeLockController.isLocked) {
             landscapeLockController.setLocked(false)
         }
+        customView?.let { v ->
+            v.animate().cancel()
+            v.scaleX = 1f
+            v.scaleY = 1f
+            v.translationX = 0f
+            v.translationY = 0f
+        }
         isFullscreen = false
         isFullscreenFromWatch = false
+        isWatchFullscreenForced = false
         isVideoSettingsOpen = false
         suppressLandscapeWatchUntilMs = System.currentTimeMillis() + 700L
         binding.fullscreenContainer.isVisible = false
@@ -1550,7 +1670,7 @@ class MainActivity :
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applySystemBarAppearance()
-        if (newConfig.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+        if (newConfig.orientation != Configuration.ORIENTATION_LANDSCAPE && !isWatchFullscreenForced) {
             suppressLandscapeWatchUntilMs = 0L
         }
         updateLandscapeWatchState(newConfig.orientation)
@@ -1566,14 +1686,18 @@ class MainActivity :
     private fun updateLandscapeWatchState(orientation: Int = resources.configuration.orientation) {
         if (!::binding.isInitialized) return
         val watchExpanded = isWatchExpanded()
+        if (!watchExpanded && isWatchFullscreenForced) {
+            isWatchFullscreenForced = false
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
         val suppressed = System.currentTimeMillis() < suppressLandscapeWatchUntilMs
         val next = !isFullscreen &&
             !suppressed &&
             !isInPipModeSafe() &&
             !isLibraryVisible &&
             !isSubscriptionsVisible &&
-            orientation == Configuration.ORIENTATION_LANDSCAPE &&
-            watchExpanded
+            watchExpanded &&
+            (isWatchFullscreenForced || orientation == Configuration.ORIENTATION_LANDSCAPE)
 
         if (next != isLandscapeWatch) {
             isLandscapeWatch = next
@@ -1620,7 +1744,7 @@ class MainActivity :
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
         } else {
             requestedOrientation = when {
-                isFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                isFullscreen || isWatchFullscreenForced -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
@@ -2196,6 +2320,29 @@ class MainActivity :
         applyVideoSettingsMenuOpen(isOpen)
     }
 
+    override fun onWatchSimulatedFullscreenChanged(isFullscreen: Boolean) {
+        if (!isWatchActive()) return
+        if (isFullscreen) {
+            if (watchMiniPlayerController.isMini) {
+                watchMiniPlayerController.expand(animate = false)
+            }
+            isWatchFullscreenForced = true
+            suppressLandscapeWatchUntilMs = 0L
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            updateLandscapeWatchState(Configuration.ORIENTATION_LANDSCAPE)
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && isLandscapeWatch && ::landscapeZoomController.isInitialized) {
+                    landscapeZoomController.refreshFillScale()
+                }
+            }, 220L)
+        } else {
+            isWatchFullscreenForced = false
+            suppressLandscapeWatchUntilMs = System.currentTimeMillis() + 700L
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            updateLandscapeWatchState()
+        }
+    }
+
     override fun isFullscreenActive(): Boolean = isFullscreen
 
     override fun isLandscapeWatchActive(): Boolean = isLandscapeWatch
@@ -2365,6 +2512,7 @@ class MainActivity :
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(splashFallbackRunnable)
+        mainHandler.removeCallbacks(webRevealRunnable)
         if (isPipReceiverRegistered) {
             isPipReceiverRegistered = false
             runCatching { unregisterReceiver(pipActionReceiver) }

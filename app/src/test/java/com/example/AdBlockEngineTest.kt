@@ -186,9 +186,22 @@ class AdBlockEngineTest {
         // Document-start CSS must hide white #header-bar/skeletons with valid CSS hex (no raw JS $ template bug)
         assertTrue(watchDocStart.contains("ytm-mobile-topbar-renderer"))
         assertTrue(watchDocStart.contains("header#header-bar"))
+        assertTrue(watchDocStart.contains("tp-yt-app-header"))
         assertTrue(watchDocStart.contains("yt-page-navigation-progress"))
         assertTrue(watchDocStart.contains("background-color: #000000 !important;"))
+        assertTrue(watchDocStart.contains("document.documentElement.style.setProperty('background-color'"))
         assertFalse(watchDocStart.contains("\$baseDocBg"))
         assertFalse(watchDocStart.contains("\$watchSkeletonBg"))
+
+        // Simulated fullscreen hooks keep watch video inside Chromium compositor so pinch-to-zoom works
+        assertTrue(watchDocStart.contains("__tlEnterSimulatedFullscreen"))
+        assertTrue(watchDocStart.contains("__tlExitSimulatedFullscreen"))
+        assertTrue(watchDocStart.contains("setSimulatedFullscreen"))
+        assertTrue(watchDocStart.contains("webkitEnterFullscreen"))
+
+        // Landscape zoom keeps video bounded with z-index 1 under controls (z-index 50)
+        assertTrue(watchScript.contains("overflow: hidden !important;"))
+        assertTrue(watchScript.contains("z-index: 50 !important;"))
+        assertTrue(watchScript.contains("svg:not([data-tl-blue-done])"))
     }
 }

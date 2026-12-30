@@ -25,6 +25,7 @@ class WebBridge(
         fun onMuteStateChanged(isMuted: Boolean) {}
         fun onVideoReady() {}
         fun onVideoMenuOpenChanged(isOpen: Boolean) {}
+        fun onSimulatedFullscreenChanged(isFullscreen: Boolean) {}
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -134,6 +135,11 @@ class WebBridge(
     @JavascriptInterface
     fun setVideoMenuOpen(isOpen: Boolean) {
         mainHandler.post { listener.onVideoMenuOpenChanged(isOpen) }
+    }
+
+    @JavascriptInterface
+    fun setSimulatedFullscreen(enabled: Boolean) {
+        mainHandler.post { listener.onSimulatedFullscreenChanged(enabled) }
     }
 
     companion object {

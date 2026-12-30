@@ -120,7 +120,12 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                 }
             }
         }
-    )
+    ).apply {
+        isQuickScaleEnabled = false
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            isStylusScaleEnabled = false
+        }
+    }
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
         if (disallowIntercept &&
@@ -183,6 +188,9 @@ class ZoomableFrameLayout @JvmOverloads constructor(
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (zoomEnabled) {
+                    scaleDetector.onTouchEvent(ev)
+                }
                 mode = GestureMode.NONE
                 downX = ev.x
                 downY = ev.y

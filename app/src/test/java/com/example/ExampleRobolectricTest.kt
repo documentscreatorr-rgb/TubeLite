@@ -369,4 +369,68 @@ class ExampleRobolectricTest {
         assertEquals(0, minimizeStarted)
         assertEquals(0, seekStarted)
     }
+
+    @Test
+    fun `two-finger pinch in ZoomableFrameLayout drives LandscapeZoomController beyond Zoom to fill`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val zoomBinding = LayoutLandscapeZoomHudBinding.inflate(LayoutInflater.from(activity))
+        val applied = mutableListOf<Triple<Float, Float, Float>>()
+        val zoomController = LandscapeZoomController(
+            binding = zoomBinding,
+            onApplyZoomToWeb = { s, px, py, _ -> applied.add(Triple(s, px, py)) },
+            onQueryFillScale = { cb -> cb(1.30f) }
+        )
+        zoomController.setup()
+        zoomController.activate(showHudImmediately = false)
+
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = true
+            landscapeGesturesEnabled = true
+            seekGestureEnabled = true
+            currentScaleProvider = { zoomController.scale }
+            fillScaleProvider = { zoomController.fillScale }
+        }
+        container.addView(FrameLayout(activity), FrameLayout.LayoutParams(1200, 600))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1200, 600)
+        container.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() = Unit
+            override fun onPinchScale(scaleFactor: Float) = zoomController.applyPinchScaleFactor(scaleFactor)
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) = zoomController.applyPanDelta(deltaNormX, deltaNormY)
+            override fun onGestureEnd() = zoomController.onGestureEnd()
+        }
+
+        val t = SystemClock.uptimeMillis()
+        val pProps = arrayOf(
+            MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER },
+            MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        )
+        fun twoFingerEvent(action: Int, dt: Long, x0: Float, y0: Float, x1: Float, y1: Float): MotionEvent {
+            val coords = arrayOf(
+                MotionEvent.PointerCoords().apply { x = x0; y = y0; pressure = 1f; size = 1f },
+                MotionEvent.PointerCoords().apply { x = x1; y = y1; pressure = 1f; size = 1f }
+            )
+            return MotionEvent.obtain(t, t + dt, action, 2, pProps, coords, 0, 0, 1f, 1f, 0, 0, 0, 0)
+        }
+
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 540f, 300f, 0)))
+        val pointerDown = twoFingerEvent(
+            MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+            20, 540f, 300f, 660f, 300f
+        )
+        assertTrue(container.onInterceptTouchEvent(pointerDown))
+
+        // Spread fingers outward across several frames from 120px span to 360px span
+        container.onTouchEvent(twoFingerEvent(MotionEvent.ACTION_MOVE, 50, 500f, 300f, 700f, 300f))
+        container.onTouchEvent(twoFingerEvent(MotionEvent.ACTION_MOVE, 80, 440f, 300f, 760f, 300f))
+        container.onTouchEvent(twoFingerEvent(MotionEvent.ACTION_MOVE, 110, 400f, 300f, 800f, 300f))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Expected scale > 1.0 after pinch spread, was ${zoomController.scale}", zoomController.scale > 1.15f)
+        assertTrue(zoomBinding.tvZoomStatusBadge.isVisible)
+        assertFalse(applied.isEmpty())
+    }
 }

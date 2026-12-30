@@ -82,6 +82,7 @@ class WatchMiniPlayerController(
         fun onWatchRendererRecovered()
         fun onWatchProgressBarChanged(progress: Int)
         fun onWatchVideoMenuOpenChanged(isOpen: Boolean) {}
+        fun onWatchSimulatedFullscreenChanged(isFullscreen: Boolean) {}
         fun isFullscreenActive(): Boolean
         fun isLandscapeWatchActive(): Boolean
     }
@@ -129,6 +130,8 @@ class WatchMiniPlayerController(
     private var stateBeforePip: WatchPlayerState = WatchPlayerState.EXPANDED
     private var isWebViewAlive = false
     private var hasInjectedLoad = false
+    private var watchCommitVisible = false
+    private val watchRevealRunnable = Runnable { revealWatchWebViewSmoothly(immediate = false) }
     private var isLargeMode = false
     private var isSnappedLeft = false
     private var isMuted = false
@@ -234,6 +237,7 @@ class WatchMiniPlayerController(
             binding.watchWebView.url != "about:blank"
 
         if (sameVideo) {
+            revealWatchWebViewSmoothly(immediate = true)
             pendingExplicitResumeSec = explicitResumeSec.coerceAtLeast(0)
             if (pendingExplicitResumeSec > 1) {
                 lastAutoResumedVideoId = null
@@ -250,6 +254,7 @@ class WatchMiniPlayerController(
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         hasInjectedLoad = false
+        maskWatchWebViewForLoad()
         activeVideoId = videoId
         activeVideoUrl = watchUrl
         activeVideoTitle = ""
@@ -288,7 +293,8 @@ class WatchMiniPlayerController(
                     binding.miniPlayerCard.animate()
                         .alpha(1f)
                         .setInterpolator(FastOutSlowInInterpolator())
-                        .setDuration(160L)
+                        .setDuration(140L)
+                        .withLayer()
                         .start()
                     host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
                 }
@@ -330,6 +336,7 @@ class WatchMiniPlayerController(
         freezeWebViewDimensions(curW, curH)
         binding.watchWebView.setKeepPlayingInBackground(true)
         binding.watchWebView.onResume()
+        exitSimulatedFullscreen()
         safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))
         if (host.isLandscapeWatchActive()) {
             safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(false))
@@ -531,9 +538,13 @@ class WatchMiniPlayerController(
     fun close(animate: Boolean) {
         binding.watchZoomContainer.cancelActiveGesture()
         mainHandler.removeCallbacks(autoHideControlsRunnable)
+        mainHandler.removeCallbacks(watchRevealRunnable)
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         interactiveDragStarted = false
+        watchCommitVisible = false
+        binding.watchWebView.animate().cancel()
+        binding.watchWebView.alpha = 1f
 
         if (isActive) {
             saveCurrentProgress(force = true)
@@ -577,6 +588,7 @@ class WatchMiniPlayerController(
                 .scaleY(0.86f)
                 .alpha(0f)
                 .setDuration(150L)
+                .withLayer()
                 .withEndAction {
                     card.isVisible = false
                     card.scaleX = 1f
@@ -837,12 +849,19 @@ class WatchMiniPlayerController(
 
     fun syncSettings() {
         if (!isWebViewAlive) return
-        CookieManager.getInstance().setAcceptThirdPartyCookies(
+        val cm = CookieManager.getInstance()
+        cm.setAcceptThirdPartyCookies(
             binding.watchWebView,
             !repository.appSettings.value.incognitoModeEnabled
         )
+        syncYoutubeThemeCookie(cm, isDarkMode())
         safeEvalJs(adBlockEngine.buildSyncSettingsScript(repository.appSettings.value))
         syncSubscriptions()
+    }
+
+    fun exitSimulatedFullscreen() {
+        if (!isWebViewAlive) return
+        safeEvalJs("if (typeof window.__tlExitSimulatedFullscreen === 'function') window.__tlExitSimulatedFullscreen();")
     }
 
     fun syncSubscriptions() {
@@ -895,6 +914,7 @@ class WatchMiniPlayerController(
 
     fun destroy() {
         mainHandler.removeCallbacks(autoHideControlsRunnable)
+        mainHandler.removeCallbacks(watchRevealRunnable)
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         if (isActive) saveCurrentProgress(force = true)
@@ -928,6 +948,7 @@ class WatchMiniPlayerController(
             webView,
             !repository.appSettings.value.incognitoModeEnabled
         )
+        syncYoutubeThemeCookie(cookieManager, isDarkMode())
 
         with(webView.settings) {
             javaScriptEnabled = true
@@ -1074,6 +1095,7 @@ class WatchMiniPlayerController(
                 super.onPageStarted(view, url, favicon)
                 if (url.isNullOrBlank() || url == "about:blank") return
                 hasInjectedLoad = false
+                maskWatchWebViewForLoad()
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     safeEvalJs(
                         adBlockEngine.buildDocumentStartAdBlockScript(
@@ -1090,9 +1112,12 @@ class WatchMiniPlayerController(
                 super.onPageCommitVisible(view, url)
                 if (!isActive || !isWebViewAlive) return
                 if (url.isNullOrBlank() || url == "about:blank") return
+                watchCommitVisible = true
                 if (!hasInjectedLoad) {
                     hasInjectedLoad = true
-                    injectWatchScript()
+                    injectWatchScript(revealOnDone = true)
+                } else {
+                    revealWatchWebViewSmoothly(immediate = false)
                 }
             }
 
@@ -1100,11 +1125,14 @@ class WatchMiniPlayerController(
                 super.onPageFinished(view, url)
                 if (!isActive || !isWebViewAlive) return
                 if (url.isNullOrBlank() || url == "about:blank") return
+                watchCommitVisible = true
                 if (!hasInjectedLoad) {
                     hasInjectedLoad = true
-                    injectWatchScript()
+                    injectWatchScript(revealOnDone = true)
                 } else {
-                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();")
+                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();") {
+                        revealWatchWebViewSmoothly(immediate = false)
+                    }
                     syncSubscriptions()
                 }
             }
@@ -1129,13 +1157,42 @@ class WatchMiniPlayerController(
         }
     }
 
-    private fun injectWatchScript() {
+    private fun maskWatchWebViewForLoad() {
+        watchCommitVisible = false
+        mainHandler.removeCallbacks(watchRevealRunnable)
+        binding.watchWebView.animate().cancel()
+        binding.watchWebView.alpha = 0f
+        mainHandler.postDelayed(watchRevealRunnable, 380L)
+    }
+
+    private fun revealWatchWebViewSmoothly(immediate: Boolean) {
+        mainHandler.removeCallbacks(watchRevealRunnable)
+        if (!isWebViewAlive || activity.isFinishing || activity.isDestroyed) return
+        val wv = binding.watchWebView
+        if (wv.alpha >= 0.99f) return
+        wv.animate().cancel()
+        if (immediate) {
+            wv.alpha = 1f
+        } else {
+            wv.animate()
+                .alpha(1f)
+                .setDuration(85L)
+                .withLayer()
+                .start()
+        }
+    }
+
+    private fun injectWatchScript(revealOnDone: Boolean = false) {
         val script = adBlockEngine.buildInjectionScript(
             isDarkTheme = isDarkMode(),
             settings = repository.appSettings.value,
             isWatchWebView = true
         )
-        safeEvalJs(script)
+        safeEvalJs(script) {
+            if ((revealOnDone || watchCommitVisible) && isActive) {
+                revealWatchWebViewSmoothly(immediate = false)
+            }
+        }
         syncSubscriptions()
         when (state) {
             WatchPlayerState.MINI -> safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))
@@ -1485,6 +1542,7 @@ class WatchMiniPlayerController(
                                 .translationX(targetX)
                                 .alpha(0f)
                                 .setDuration(170L)
+                                .withLayer()
                                 .withEndAction {
                                     card.alpha = 1f
                                     close(animate = false)
@@ -1499,6 +1557,7 @@ class WatchMiniPlayerController(
                                 .translationX(snapX)
                                 .setInterpolator(DecelerateInterpolator())
                                 .setDuration(190L)
+                                .withLayer()
                                 .start()
                         }
                         dragging = false
@@ -1521,13 +1580,14 @@ class WatchMiniPlayerController(
         if (controlsVisible) {
             overlay.alpha = 0f
             overlay.isVisible = true
-            overlay.animate().alpha(1f).setDuration(120L).start()
+            overlay.animate().alpha(1f).setDuration(120L).withLayer().start()
             updateTimeUi()
             if (isPlaying) scheduleAutoHideControls()
         } else if (overlay.isVisible) {
             overlay.animate()
                 .alpha(0f)
                 .setDuration(140L)
+                .withLayer()
                 .withEndAction {
                     if (!controlsVisible) overlay.isVisible = false
                 }
@@ -1781,6 +1841,11 @@ class WatchMiniPlayerController(
         host.onWatchVideoMenuOpenChanged(isOpen)
     }
 
+    override fun onSimulatedFullscreenChanged(isFullscreen: Boolean) {
+        if (!isActive) return
+        host.onWatchSimulatedFullscreenChanged(isFullscreen)
+    }
+
     companion object {
         private val YOUTUBE_ORIGIN_RULES = setOf(
             "https://m.youtube.com",
@@ -1788,6 +1853,29 @@ class WatchMiniPlayerController(
             "https://www.youtube.com",
             "https://music.youtube.com"
         )
+
+        fun syncYoutubeThemeCookie(cookieManager: CookieManager, dark: Boolean) {
+            runCatching {
+                val domains = arrayOf("https://m.youtube.com", "https://www.youtube.com")
+                for (origin in domains) {
+                    val existing = cookieManager.getCookie(origin).orEmpty()
+                    val prefToken = existing.split(';')
+                        .map { it.trim() }
+                        .firstOrNull { it.startsWith("PREF=") }
+                        ?.removePrefix("PREF=")
+                        .orEmpty()
+                    val parts = prefToken.split('&')
+                        .filter { it.isNotBlank() && !it.startsWith("f6=") }
+                        .toMutableList()
+                    if (dark) {
+                        parts.add("f6=400")
+                    }
+                    val nextPref = parts.joinToString("&")
+                    val cookieVal = "PREF=$nextPref; Domain=.youtube.com; Path=/; Secure"
+                    cookieManager.setCookie(origin, cookieVal)
+                }
+            }
+        }
 
         private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
         private fun lerpInt(a: Int, b: Int, t: Float): Int = (a + (b - a) * t).roundToInt()
