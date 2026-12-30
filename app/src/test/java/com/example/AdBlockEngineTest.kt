@@ -103,4 +103,36 @@ class AdBlockEngineTest {
         assertTrue(stopWatch.contains("stopVideo"))
         assertTrue(toggleMute.contains("setMuteState"))
     }
+
+    @Test
+    fun `injection script detects open video settings menus and reports via WebBridge`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        assertTrue(watchScript.contains("detectVideoSettingsMenuOpen"))
+        assertTrue(watchScript.contains("reportVideoMenuState"))
+        assertTrue(watchScript.contains("ytm-bottom-sheet-renderer"))
+        assertTrue(watchScript.contains(".ytp-settings-menu"))
+        assertTrue(watchScript.contains("setVideoMenuOpen"))
+        assertTrue(watchScript.contains("data-tubelite-native-scrub=\"true\""))
+    }
+
+    @Test
+    fun `native scrub scripts wake controls move native timeline and clean up on release`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val begin = engine.buildBeginNativeScrubScript()
+        val preview = engine.buildPreviewNativeScrubScript(95)
+        val end = engine.buildEndNativeScrubScript(95)
+
+        assertTrue(begin.contains("wakeUpControls"))
+        assertTrue(begin.contains("data-tubelite-native-scrub"))
+        assertTrue(preview.contains("p.seekTo(target, true)"))
+        assertTrue(preview.contains("new Event('timeupdate')"))
+        assertTrue(end.contains("removeAttribute('data-tubelite-native-scrub')"))
+        assertTrue(end.contains("const explicitTarget = 95"))
+    }
 }

@@ -61,6 +61,7 @@ import com.example.databinding.ActivityMainBinding
 import com.example.ui.download.DownloadQualityBottomSheet
 import com.example.ui.library.LibraryFragment
 import com.example.ui.player.LandscapeGestureController
+import com.example.ui.player.LandscapeLockController
 import com.example.ui.player.LandscapeZoomController
 import com.example.ui.player.WatchMiniPlayerController
 import com.example.ui.player.WatchPlayerState
@@ -105,8 +106,10 @@ class MainActivity :
     private var isSubscriptionsVisible = false
     private var isSearchOverlayVisible = false
     private var isVideoPlaying = false
+    private var isVideoSettingsOpen = false
     private lateinit var landscapeZoomController: LandscapeZoomController
     private lateinit var landscapeGestureController: LandscapeGestureController
+    private lateinit var landscapeLockController: LandscapeLockController
     private var enteringPipMode = false
     private var suppressLandscapeWatchUntilMs: Long = 0L
     private var isSwipeAllowedFromJs = true
@@ -674,11 +677,22 @@ class MainActivity :
         landscapeGestureController = LandscapeGestureController(
             context = this,
             window = window,
-            binding = binding.landscapeGestureHud
+            brightnessBinding = binding.brightnessVerticalHud,
+            volumeBinding = binding.volumeVerticalHud
         )
+
+        landscapeLockController = LandscapeLockController(
+            lockButton = binding.btnLandscapeLock,
+            lockShield = binding.landscapeLockShield,
+            onLockChanged = { locked -> onLandscapeLockChanged(locked) }
+        )
+        landscapeLockController.setup()
 
         val touchListener = object : ZoomableFrameLayout.Listener {
             override fun onZoomSurfaceTouched() {
+                if (!isVideoSettingsOpen && (isLandscapeWatch || isFullscreen) && !isInPipModeSafe()) {
+                    landscapeLockController.toggleButtonVisibility()
+                }
                 landscapeZoomController.onSurfaceTouched()
             }
 
@@ -695,7 +709,9 @@ class MainActivity :
             }
 
             override fun onBrightnessGestureStart() {
-                landscapeGestureController.setPortraitPosition(false)
+                if (::landscapeLockController.isInitialized) {
+                    landscapeLockController.hideButtonImmediately()
+                }
                 landscapeGestureController.beginBrightnessGesture()
             }
 
@@ -704,7 +720,9 @@ class MainActivity :
             }
 
             override fun onVolumeGestureStart() {
-                landscapeGestureController.setPortraitPosition(false)
+                if (::landscapeLockController.isInitialized) {
+                    landscapeLockController.hideButtonImmediately()
+                }
                 landscapeGestureController.beginVolumeGesture()
             }
 
@@ -717,18 +735,20 @@ class MainActivity :
             }
 
             override fun onSeekGestureStart() {
-                landscapeGestureController.setPortraitPosition(!isLandscapeWatch && !isFullscreen)
+                if (::landscapeLockController.isInitialized) {
+                    landscapeLockController.hideButtonImmediately()
+                }
                 if (isWatchActive()) {
                     landscapeGestureController.beginSeekGesture(
                         watchMiniPlayerController.getCurrentTimeSec(),
                         watchMiniPlayerController.getDurationSec()
                     )
-                    watchMiniPlayerController.queryLiveVideoTimes { cur, dur ->
+                    watchMiniPlayerController.beginNativeScrub { cur, dur ->
                         landscapeGestureController.updateSeekAnchor(cur, dur)
                     }
                 } else {
                     landscapeGestureController.beginSeekGesture(0, 0)
-                    safeEvalJs(adBlockEngine.buildGetVideoTimeStateScript()) { raw ->
+                    safeEvalJs(adBlockEngine.buildBeginNativeScrubScript()) { raw ->
                         val parts = raw?.trim()?.trim('"')?.split("|")
                         val cur = parts?.getOrNull(0)?.toIntOrNull() ?: 0
                         val dur = parts?.getOrNull(1)?.toIntOrNull() ?: 0
@@ -738,17 +758,22 @@ class MainActivity :
             }
 
             override fun onSeekGestureDelta(totalDxNorm: Float) {
-                landscapeGestureController.adjustSeekBy(totalDxNorm)
+                val targetSec = landscapeGestureController.adjustSeekBy(totalDxNorm)
+                if (landscapeGestureController.shouldDispatchLiveSeek(targetSec)) {
+                    if (isWatchActive()) {
+                        watchMiniPlayerController.previewNativeScrub(targetSec)
+                    } else {
+                        safeEvalJs(adBlockEngine.buildPreviewNativeScrubScript(targetSec))
+                    }
+                }
             }
 
             override fun onSeekGestureEnd(commit: Boolean) {
                 val targetSec = landscapeGestureController.finishSeekGesture(commit)
-                if (targetSec != null) {
-                    if (isWatchActive()) {
-                        watchMiniPlayerController.seekToAbsolute(targetSec)
-                    } else {
-                        safeEvalJs(adBlockEngine.buildSeekAbsoluteScript(targetSec))
-                    }
+                if (isWatchActive()) {
+                    watchMiniPlayerController.endNativeScrub(targetSec)
+                } else {
+                    safeEvalJs(adBlockEngine.buildEndNativeScrubScript(targetSec))
                 }
             }
 
@@ -1055,6 +1080,11 @@ class MainActivity :
             override fun handleOnBackPressed() {
                 if (isSearchOverlayVisible) {
                     closeSearchOverlay()
+                    return
+                }
+                if (::landscapeLockController.isInitialized && landscapeLockController.isLocked) {
+                    landscapeLockController.showButtonTemporarily()
+                    showSnackbar(getString(R.string.msg_screen_locked_hint))
                     return
                 }
                 if (isFullscreen) {
@@ -1426,7 +1456,11 @@ class MainActivity :
 
     private fun exitFullscreenMode() {
         if (!isFullscreen) return
+        if (::landscapeLockController.isInitialized && landscapeLockController.isLocked) {
+            landscapeLockController.setLocked(false)
+        }
         isFullscreen = false
+        isVideoSettingsOpen = false
         suppressLandscapeWatchUntilMs = System.currentTimeMillis() + 700L
         binding.fullscreenContainer.isVisible = false
         binding.fullscreenContainer.removeAllViews()
@@ -1509,6 +1543,9 @@ class MainActivity :
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 applySystemBarAppearance()
             }
+            if (!next && !isFullscreen) {
+                isVideoSettingsOpen = false
+            }
             if (isWatchActive()) {
                 watchMiniPlayerController.updateExpandedBoundsForOrientation()
             }
@@ -1520,13 +1557,49 @@ class MainActivity :
         syncZoomControllerAvailability(showHudImmediately = next && !isFullscreen)
     }
 
+    private fun onLandscapeLockChanged(locked: Boolean) {
+        if (locked) {
+            if (::landscapeGestureController.isInitialized) {
+                landscapeGestureController.hideImmediate()
+            }
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        } else {
+            requestedOrientation = when {
+                isFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+        syncZoomControllerAvailability(showHudImmediately = false)
+    }
+
+    private fun applyVideoSettingsMenuOpen(isOpen: Boolean) {
+        if (isVideoSettingsOpen == isOpen) return
+        isVideoSettingsOpen = isOpen
+        if (isOpen && ::landscapeGestureController.isInitialized) {
+            landscapeGestureController.hideImmediate()
+        }
+        syncZoomControllerAvailability(showHudImmediately = false)
+    }
+
     private fun syncZoomControllerAvailability(showHudImmediately: Boolean = false) {
         if (!::landscapeZoomController.isInitialized) return
         val inPip = isInPipModeSafe()
-        val allowFullscreenZoom = isFullscreen && !inPip
-        val allowWatchZoom = isLandscapeWatch && !isFullscreen && !inPip && isWatchExpanded()
-        val allowPortraitMinimize = isWatchExpanded() && !isLandscapeWatch && !isFullscreen && !inPip
-        val allowSeek = allowFullscreenZoom || allowWatchZoom || allowPortraitMinimize
+        val inLandscapeMode = (isFullscreen || isLandscapeWatch) && !inPip
+        val locked = ::landscapeLockController.isInitialized && landscapeLockController.isLocked
+        val suppressedByMenu = isVideoSettingsOpen
+
+        if (::landscapeLockController.isInitialized) {
+            landscapeLockController.setAvailability(inLandscapeMode)
+            if (suppressedByMenu && !locked) {
+                landscapeLockController.hideButtonImmediately()
+            }
+        }
+
+        val gesturesAllowed = !suppressedByMenu && !locked
+        val allowFullscreenZoom = isFullscreen && !inPip && gesturesAllowed
+        val allowWatchZoom = isLandscapeWatch && !isFullscreen && !inPip && isWatchExpanded() && gesturesAllowed
+        val allowPortraitMinimize = isWatchExpanded() && !isLandscapeWatch && !isFullscreen && !inPip && !suppressedByMenu
+        val allowSeek = gesturesAllowed && (allowFullscreenZoom || allowWatchZoom || allowPortraitMinimize)
         binding.fullscreenContainer.zoomEnabled = allowFullscreenZoom
         binding.fullscreenContainer.landscapeGesturesEnabled = allowFullscreenZoom
         binding.fullscreenContainer.seekGestureEnabled = allowFullscreenZoom
@@ -1537,9 +1610,10 @@ class MainActivity :
             watchMiniPlayerController.zoomContainer.seekGestureEnabled = allowSeek && !allowFullscreenZoom
         }
 
-        if (allowFullscreenZoom || allowWatchZoom) {
-            landscapeZoomController.activate(showHudImmediately = showHudImmediately)
-        } else if ((!isFullscreen && !isLandscapeWatch) || inPip) {
+        if (inLandscapeMode && (isFullscreen || isWatchExpanded())) {
+            landscapeZoomController.setHudSuppressed(suppressedByMenu || locked)
+            landscapeZoomController.activate(showHudImmediately = showHudImmediately && gesturesAllowed)
+        } else {
             landscapeZoomController.deactivate(resetZoom = true)
             if (::landscapeGestureController.isInitialized) {
                 landscapeGestureController.resetBrightnessOverrideOnPortrait()
@@ -1720,6 +1794,10 @@ class MainActivity :
         binding.pageProgressBar.isVisible = false
 
         if (isInPictureInPictureMode) {
+            isVideoSettingsOpen = false
+            if (::landscapeLockController.isInitialized && landscapeLockController.isLocked) {
+                landscapeLockController.setLocked(false)
+            }
             closeSearchOverlay()
             binding.topHeaderBar.isVisible = false
             binding.libraryContainer.isVisible = false
@@ -1911,6 +1989,12 @@ class MainActivity :
         isSwipeAllowedFromJs = allowed
     }
 
+    override fun onVideoMenuOpenChanged(isOpen: Boolean) {
+        if (!isWatchActive() || isFullscreen) {
+            applyVideoSettingsMenuOpen(isOpen)
+        }
+    }
+
     override fun onAdSkipped() {
         adBlockEngine.recordSkippedAd()
     }
@@ -2045,6 +2129,10 @@ class MainActivity :
     }
 
     override fun onWatchProgressBarChanged(progress: Int) = Unit
+
+    override fun onWatchVideoMenuOpenChanged(isOpen: Boolean) {
+        applyVideoSettingsMenuOpen(isOpen)
+    }
 
     override fun isFullscreenActive(): Boolean = isFullscreen
 
@@ -2228,6 +2316,9 @@ class MainActivity :
         }
         if (::landscapeGestureController.isInitialized) {
             landscapeGestureController.release()
+        }
+        if (::landscapeLockController.isInitialized) {
+            landscapeLockController.release()
         }
         if (::watchMiniPlayerController.isInitialized) {
             watchMiniPlayerController.destroy()

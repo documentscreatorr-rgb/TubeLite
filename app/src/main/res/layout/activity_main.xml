@@ -294,6 +294,21 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <!-- Fullscreen landscape touch shield when screen lock is engaged -->
+    <View
+        android:id="@+id/landscapeLockShield"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@android:color/transparent"
+        android:clickable="true"
+        android:elevation="27dp"
+        android:focusable="true"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <!-- Landscape playing video Zoom In / Zoom Out floating HUD -->
     <include
         android:id="@+id/landscapeZoomHud"
@@ -306,17 +321,47 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Minimal transient pill shown only during invisible landscape brightness/volume swipes -->
+    <!-- Vertical left brightness meter HUD (1-100%) -->
     <include
-        android:id="@+id/landscapeGestureHud"
-        layout="@layout/layout_landscape_gesture_hud"
-        android:layout_width="wrap_content"
+        android:id="@+id/brightnessVerticalHud"
+        layout="@layout/layout_vertical_gesture_meter"
+        android:layout_width="64dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="24dp"
+        android:elevation="29dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Vertical right volume meter HUD (0-200%) -->
+    <include
+        android:id="@+id/volumeVerticalHud"
+        layout="@layout/layout_vertical_gesture_meter"
+        android:layout_width="64dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="24dp"
         android:elevation="29dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Right-side landscape screen lock / unlock toggle button (48dp touch target) -->
+    <ImageButton
+        android:id="@+id/btnLandscapeLock"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginEnd="20dp"
+        android:background="@drawable/bg_lock_button"
+        android:contentDescription="@string/cd_lock_screen"
+        android:elevation="30dp"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_lock_open"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:tint="@color/yt_white" />
 
     <!-- Instant native launch splash overlay matching theme -->
     <include

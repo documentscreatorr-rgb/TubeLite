@@ -250,6 +250,12 @@
     <string name="gesture_seek_delta_plus">+%1$ds</string>
     <string name="gesture_seek_delta_minus">-%1$ds</string>
     <string name="gesture_badge_boost">MAX 200%</string>
+    <string name="gesture_tag_boost">BOOST</string>
     <string name="gesture_badge_muted">MUTED</string>
     <string name="gesture_seek_time_pair">%1$s / %2$s</string>
+
+    <!-- Landscape Screen Lock -->
+    <string name="cd_lock_screen">Lock video screen</string>
+    <string name="cd_unlock_screen">Unlock video screen</string>
+    <string name="msg_screen_locked_hint">Screen locked — tap lock icon on the right to unlock</string>
 </resources>

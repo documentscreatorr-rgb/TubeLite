@@ -81,6 +81,7 @@ class WatchMiniPlayerController(
         fun onWatchPlaybackProgress(url: String, positionSec: Int, durationSec: Int)
         fun onWatchRendererRecovered()
         fun onWatchProgressBarChanged(progress: Int)
+        fun onWatchVideoMenuOpenChanged(isOpen: Boolean) {}
         fun isFullscreenActive(): Boolean
         fun isLandscapeWatchActive(): Boolean
     }
@@ -260,6 +261,7 @@ class WatchMiniPlayerController(
         isMuted = false
         isBuffering = true
         isPlaying = true
+        host.onWatchVideoMenuOpenChanged(false)
         binding.miniPlayerProgress.progress = 0
 
         binding.watchWebView.setKeepPlayingInBackground(true)
@@ -330,6 +332,7 @@ class WatchMiniPlayerController(
         }
 
         state = WatchPlayerState.MINI
+        host.onWatchVideoMenuOpenChanged(false)
         host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
 
         val (targetW, targetH, targetX, targetY) = computeMiniTargetRect(parentW, aboveNavH)
@@ -588,6 +591,7 @@ class WatchMiniPlayerController(
         }
 
         if (wasActive) {
+            host.onWatchVideoMenuOpenChanged(false)
             host.onWatchStateChanged(WatchPlayerState.HIDDEN, "", false)
         }
     }
@@ -648,6 +652,7 @@ class WatchMiniPlayerController(
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
             }
             updateBufferingUi()
+            host.onWatchVideoMenuOpenChanged(false)
             host.onWatchStateChanged(WatchPlayerState.PIP, activeVideoUrl, isPlaying)
         } else {
             if (isWebViewAlive) {
@@ -762,6 +767,54 @@ class WatchMiniPlayerController(
         }
         updateTimeUi()
         safeEvalJs(adBlockEngine.buildSeekAbsoluteScript(clamped))
+        if (isPlaying && state == WatchPlayerState.MINI) scheduleAutoHideControls()
+    }
+
+    fun beginNativeScrub(callback: (Int, Int) -> Unit) {
+        if (!isActive || !isWebViewAlive) {
+            callback(currentTimeSec, durationSec)
+            return
+        }
+        safeEvalJs(adBlockEngine.buildBeginNativeScrubScript()) { raw ->
+            val parts = raw?.trim()?.trim('"')?.split("|")
+            val cur = parts?.getOrNull(0)?.toIntOrNull() ?: currentTimeSec
+            val dur = parts?.getOrNull(1)?.toIntOrNull() ?: durationSec
+            if (dur > 0) durationSec = dur
+            currentTimeSec = cur.coerceAtLeast(0)
+            callback(currentTimeSec, durationSec)
+        }
+    }
+
+    fun previewNativeScrub(targetSec: Int) {
+        if (!isActive || !isWebViewAlive) return
+        val clamped = targetSec.coerceAtLeast(0).let { t ->
+            if (durationSec > 1) t.coerceAtMost(durationSec - 1) else t
+        }
+        currentTimeSec = clamped
+        if (durationSec > 0) {
+            val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
+            binding.miniPlayerProgress.progress = permille
+            host.onWatchProgressBarChanged(permille)
+        }
+        updateTimeUi()
+        safeEvalJs(adBlockEngine.buildPreviewNativeScrubScript(clamped))
+    }
+
+    fun endNativeScrub(targetSec: Int?) {
+        if (!isActive || !isWebViewAlive) return
+        val clamped = targetSec?.coerceAtLeast(0)?.let { t ->
+            if (durationSec > 1) t.coerceAtMost(durationSec - 1) else t
+        }
+        if (clamped != null) {
+            currentTimeSec = clamped
+            if (durationSec > 0) {
+                val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
+                binding.miniPlayerProgress.progress = permille
+                host.onWatchProgressBarChanged(permille)
+            }
+            updateTimeUi()
+        }
+        safeEvalJs(adBlockEngine.buildEndNativeScrubScript(clamped))
         if (isPlaying && state == WatchPlayerState.MINI) scheduleAutoHideControls()
     }
 
@@ -1702,6 +1755,11 @@ class WatchMiniPlayerController(
     override fun onVideoReady() {
         isBuffering = false
         updateBufferingUi()
+    }
+
+    override fun onVideoMenuOpenChanged(isOpen: Boolean) {
+        if (!isActive) return
+        host.onWatchVideoMenuOpenChanged(isOpen)
     }
 
     companion object {

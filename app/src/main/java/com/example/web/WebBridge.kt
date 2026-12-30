@@ -24,6 +24,7 @@ class WebBridge(
         fun onBufferingStateChanged(isBuffering: Boolean) {}
         fun onMuteStateChanged(isMuted: Boolean) {}
         fun onVideoReady() {}
+        fun onVideoMenuOpenChanged(isOpen: Boolean) {}
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -128,6 +129,11 @@ class WebBridge(
     @JavascriptInterface
     fun notifyVideoReady() {
         mainHandler.post { listener.onVideoReady() }
+    }
+
+    @JavascriptInterface
+    fun setVideoMenuOpen(isOpen: Boolean) {
+        mainHandler.post { listener.onVideoMenuOpenChanged(isOpen) }
     }
 
     companion object {

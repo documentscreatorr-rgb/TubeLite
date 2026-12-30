@@ -1172,6 +1172,19 @@ class AdBlockEngine(
             html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="false"] .player-container video {
               transition: opacity 0.14s ease !important;
             }
+            /* Keep YouTube's native scrubber / progress bar visible during horizontal swipe scrubbing */
+            html[data-tubelite-native-scrub="true"] #movie_player.ytp-autohide .ytp-chrome-bottom,
+            html[data-tubelite-native-scrub="true"] #movie_player .ytp-chrome-bottom,
+            html[data-tubelite-native-scrub="true"] #movie_player .ytp-progress-bar-container,
+            html[data-tubelite-native-scrub="true"] #movie_player .ytp-gradient-bottom,
+            html[data-tubelite-native-scrub="true"] ytm-custom-control,
+            html[data-tubelite-native-scrub="true"] ytm-custom-control.fadeout,
+            html[data-tubelite-native-scrub="true"] .player-controls-overlay,
+            html[data-tubelite-native-scrub="true"] .player-controls-bottom,
+            html[data-tubelite-native-scrub="true"] yt-player-controls-overlay {
+              opacity: 1 !important;
+              visibility: visible !important;
+            }
           `;
 
           let styleEl = document.getElementById(STYLE_ID);
@@ -1244,6 +1257,7 @@ class AdBlockEngine(
           let watchLoadStartedAt = Date.now();
           let userPausedWatchKey = '';
           let lastUserPlayerTapAt = 0;
+          let lastVideoMenuOpen = null;
 
           const SKIP_SELECTORS = [
             '.ytp-skip-ad-button',
@@ -2333,6 +2347,57 @@ class AdBlockEngine(
             }
           }
 
+          const VIDEO_MENU_OPEN_SELECTOR = [
+            'bottom-sheet-container:not(:empty) > *',
+            'ytm-bottom-sheet-renderer',
+            'ytm-bottom-sheet-list-renderer',
+            'yt-bottom-sheet-layout',
+            'yt-sheet-view-model',
+            'yt-bottom-sheet-view-model',
+            'tp-yt-paper-dialog[opened]',
+            'ytm-dialog-container:not(:empty)',
+            '.ytp-settings-menu',
+            '.ytp-popup',
+            'ytm-menu-popup-renderer',
+            'ytm-engage-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]',
+            '[role="dialog"]',
+            '[role="menu"]',
+            'button.ytp-settings-button[aria-expanded="true"]',
+            '[aria-label*="Settings" i][aria-expanded="true"]'
+          ].join(',');
+
+          function detectVideoSettingsMenuOpen() {
+            try {
+              const nodes = document.querySelectorAll(VIDEO_MENU_OPEN_SELECTOR);
+              const vw = window.innerWidth || 1080;
+              const vh = window.innerHeight || 1920;
+              for (let i = 0; i < nodes.length; i++) {
+                const el = nodes[i];
+                if (!el || !el.isConnected) continue;
+                if (el.closest('[hidden], [aria-hidden="true"]')) continue;
+                const st = window.getComputedStyle(el);
+                if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+                const rect = el.getBoundingClientRect();
+                if (rect.width > 20 && rect.height > 20 &&
+                    rect.bottom > 4 && rect.top < (vh - 4) &&
+                    rect.right > 4 && rect.left < (vw - 4)) {
+                  return true;
+                }
+              }
+            } catch (_) {}
+            return false;
+          }
+
+          function reportVideoMenuState() {
+            const isOpen = detectVideoSettingsMenuOpen();
+            if (isOpen !== lastVideoMenuOpen) {
+              lastVideoMenuOpen = isOpen;
+              if (window.TubeLiteBridge && typeof window.TubeLiteBridge.setVideoMenuOpen === 'function') {
+                window.TubeLiteBridge.setVideoMenuOpen(isOpen);
+              }
+            }
+          }
+
           window.__tubeliteClearUserPause = function() {
             userPausedWatchKey = '';
             window.__tlPipUserPaused = false;
@@ -2397,6 +2462,8 @@ class AdBlockEngine(
             userPausedWatchKey = '';
             window.__tlPipUserPaused = false;
             videoReadySentUrl = '';
+            lastVideoMenuOpen = null;
+            reportVideoMenuState();
             if (isDedicatedWatchPage()) {
               lastUnmutedVideoSrc = '';
               scheduleWatchKickstarts();
@@ -2417,6 +2484,7 @@ class AdBlockEngine(
               window.__tubeliteApplyPlayerSettings(false);
               reportVideoMetadata();
               reportPlaybackState();
+              reportVideoMenuState();
             }, 220);
           }
 
@@ -2436,9 +2504,11 @@ class AdBlockEngine(
             reportVideoMetadata();
             reportPlaybackState();
             reportSwipeRefresh();
+            reportVideoMenuState();
           };
 
           function onRootMutations(mutationsList) {
+            reportVideoMenuState();
             if (rafPending || throttleTimer) return;
             // Ignore high-frequency scrubber/time/caption DOM updates inside the video player
             if (mutationsList && mutationsList.length > 0 && mutationsList.length <= 24) {
@@ -2811,6 +2881,7 @@ class AdBlockEngine(
                   }, 90);
                 }
               }
+              [30, 110, 260, 500].forEach(ms => setTimeout(reportVideoMenuState, ms));
               return;
             }
 
@@ -2970,6 +3041,7 @@ class AdBlockEngine(
             window.__tubeliteApplyPlayerSettings(false);
             reportVideoMetadata();
             reportPlaybackState();
+            reportVideoMenuState();
           }, 1100);
 
           window.__tubeliteSyncAll();
@@ -3375,7 +3447,7 @@ class AdBlockEngine(
     }
 
     /**
-     * Reads current time & total duration (seconds) of the active player for live swipe-seek HUDs.
+     * Reads current time & total duration (seconds) of the active player for live swipe scrubbing.
      */
     fun buildGetVideoTimeStateScript(): String {
         return """
@@ -3386,6 +3458,128 @@ class AdBlockEngine(
           const cur = Number.isFinite(v.currentTime) ? Math.max(0, Math.round(v.currentTime)) : 0;
           const dur = Number.isFinite(v.duration) ? Math.max(0, Math.round(v.duration)) : 0;
           return cur + '|' + dur;
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Wakes YouTube's native player controls/scrubber bar and returns live 'currentSec|durationSec'.
+     */
+    fun buildBeginNativeScrubScript(): String {
+        return """
+        (function() {
+          try {
+            document.documentElement.setAttribute('data-tubelite-native-scrub', 'true');
+            const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+            if (p) {
+              if (p.classList) {
+                p.classList.remove('ytp-autohide');
+                p.classList.remove('ytp-hide-controls');
+              }
+              if (typeof p.showControls === 'function') p.showControls();
+              if (typeof p.wakeUpControls === 'function') p.wakeUpControls();
+            }
+            const cc = document.querySelector('ytm-custom-control');
+            if (cc && cc.classList) cc.classList.remove('fadeout');
+            const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
+            if (!v) return '0|0';
+            const cur = Number.isFinite(v.currentTime) ? Math.max(0, Math.round(v.currentTime)) : 0;
+            const dur = Number.isFinite(v.duration) ? Math.max(0, Math.round(v.duration)) : 0;
+            return cur + '|' + dur;
+          } catch (_) {
+            return '0|0';
+          }
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Moves YouTube's native progress bar/scrubber directly to [targetSeconds] during a live horizontal drag.
+     */
+    fun buildPreviewNativeScrubScript(targetSeconds: Int): String {
+        val safeSec = targetSeconds.coerceAtLeast(0)
+        return """
+        (function() {
+          try {
+            document.documentElement.setAttribute('data-tubelite-native-scrub', 'true');
+            const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+            const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
+            if (p) {
+              if (p.classList) {
+                p.classList.remove('ytp-autohide');
+                p.classList.remove('ytp-hide-controls');
+              }
+              if (typeof p.wakeUpControls === 'function') p.wakeUpControls();
+            }
+            const cc = document.querySelector('ytm-custom-control');
+            if (cc && cc.classList) cc.classList.remove('fadeout');
+            if (!v) return false;
+            const dur = Number.isFinite(v.duration) ? v.duration : 0;
+            let target = Math.max(0, $safeSec);
+            if (dur > 1) target = Math.min(dur - 0.3, target);
+            if (p && typeof p.seekTo === 'function') {
+              p.seekTo(target, true);
+            }
+            if (v.readyState >= 1) {
+              v.currentTime = target;
+              try {
+                v.dispatchEvent(new Event('seeking'));
+                v.dispatchEvent(new Event('timeupdate'));
+              } catch (_) {}
+            }
+            if (window.TubeLiteBridge) {
+              window.TubeLiteBridge.reportPlaybackProgress(location.href, target, dur);
+            }
+            return true;
+          } catch (_) {
+            return false;
+          }
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Finalizes native horizontal scrubbing: commits [targetSeconds] if provided and releases control lock.
+     */
+    fun buildEndNativeScrubScript(targetSeconds: Int?): String {
+        val targetLiteral = targetSeconds?.coerceAtLeast(0)?.toString() ?: "null"
+        return """
+        (function() {
+          try {
+            const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+            const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
+            const explicitTarget = $targetLiteral;
+            if (v && explicitTarget !== null) {
+              const dur = Number.isFinite(v.duration) ? v.duration : 0;
+              let target = Math.max(0, explicitTarget);
+              if (dur > 1) target = Math.min(dur - 0.3, target);
+              if (p && typeof p.seekTo === 'function') {
+                p.seekTo(target, true);
+              }
+              if (v.readyState >= 1) {
+                v.currentTime = target;
+                try { v.dispatchEvent(new Event('timeupdate')); } catch (_) {}
+              }
+              if (window.TubeLiteBridge) {
+                window.TubeLiteBridge.reportPlaybackProgress(location.href, target, dur);
+              }
+              if (!window.__tlPipUserPaused && v.paused && !v.ended) {
+                if (p && typeof p.playVideo === 'function') p.playVideo();
+                else {
+                  const pr = v.play();
+                  if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+                }
+              }
+            }
+            if (p && typeof p.wakeUpControls === 'function') {
+              p.wakeUpControls();
+            }
+            document.documentElement.removeAttribute('data-tubelite-native-scrub');
+            return true;
+          } catch (_) {
+            document.documentElement.removeAttribute('data-tubelite-native-scrub');
+            return false;
+          }
         })();
         """.trimIndent()
     }

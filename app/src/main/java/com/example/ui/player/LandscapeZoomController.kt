@@ -24,6 +24,9 @@ class LandscapeZoomController(
     var scale: Float = MIN_SCALE
         private set
 
+    var isHudSuppressed: Boolean = false
+        private set
+
     private var panNormX: Float = 0f
     private var panNormY: Float = 0f
     private var cachedFillScale: Float = DEFAULT_FILL_SCALE
@@ -34,21 +37,36 @@ class LandscapeZoomController(
 
     fun setup() {
         binding.btnZoomIn.setOnClickListener {
-            if (!isActive) return@setOnClickListener
+            if (!isActive || isHudSuppressed) return@setOnClickListener
             stepZoomIn()
             wakeHud()
         }
         binding.btnZoomOut.setOnClickListener {
-            if (!isActive) return@setOnClickListener
+            if (!isActive || isHudSuppressed) return@setOnClickListener
             stepZoomOut()
             wakeHud()
         }
         binding.btnZoomPreset.setOnClickListener {
-            if (!isActive) return@setOnClickListener
+            if (!isActive || isHudSuppressed) return@setOnClickListener
             toggleFillOrReset()
             wakeHud()
         }
         updateButtonsUi()
+    }
+
+    fun setHudSuppressed(suppressed: Boolean) {
+        if (isHudSuppressed == suppressed) return
+        isHudSuppressed = suppressed
+        if (suppressed) {
+            handler.removeCallbacks(hideHudRunnable)
+            handler.removeCallbacks(hideBadgeRunnable)
+            binding.zoomHudRoot.animate().cancel()
+            binding.tvZoomStatusBadge.animate().cancel()
+            binding.zoomHudRoot.isVisible = false
+            binding.zoomHudRoot.alpha = 1f
+            binding.tvZoomStatusBadge.isVisible = false
+            binding.tvZoomStatusBadge.alpha = 1f
+        }
     }
 
     fun activate(showHudImmediately: Boolean = true) {
@@ -59,13 +77,14 @@ class LandscapeZoomController(
             onApplyZoomToWeb(scale, panNormX, panNormY, false)
         }
         updateButtonsUi()
-        if (showHudImmediately) {
+        if (showHudImmediately && !isHudSuppressed) {
             wakeHud()
         }
     }
 
     fun deactivate(resetZoom: Boolean = true) {
         isActive = false
+        isHudSuppressed = false
         handler.removeCallbacks(hideHudRunnable)
         handler.removeCallbacks(hideBadgeRunnable)
         binding.zoomHudRoot.animate().cancel()
@@ -93,12 +112,12 @@ class LandscapeZoomController(
     }
 
     fun onSurfaceTouched() {
-        if (!isActive) return
+        if (!isActive || isHudSuppressed) return
         wakeHud()
     }
 
     fun applyPinchScaleFactor(factor: Float) {
-        if (!isActive) return
+        if (!isActive || isHudSuppressed) return
         val next = (scale * factor).coerceIn(MIN_SCALE, MAX_SCALE)
         setZoom(next, panNormX, panNormY, animated = false, showBadge = true)
         wakeHud()
@@ -200,6 +219,7 @@ class LandscapeZoomController(
     }
 
     private fun showZoomBadge() {
+        if (isHudSuppressed) return
         val ctx = binding.root.context
         val text = when {
             scale <= 1.02f -> ctx.getString(R.string.zoom_badge_original)
@@ -216,7 +236,7 @@ class LandscapeZoomController(
     }
 
     private fun wakeHud() {
-        if (!isActive) return
+        if (!isActive || isHudSuppressed) return
         binding.zoomHudRoot.animate().cancel()
         if (!binding.zoomHudRoot.isVisible) {
             binding.zoomHudRoot.alpha = 0f

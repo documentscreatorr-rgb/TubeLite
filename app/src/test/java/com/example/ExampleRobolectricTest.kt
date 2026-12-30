@@ -2,15 +2,21 @@ package com.example
 
 import android.app.Activity
 import android.content.Context
+import android.os.Looper
 import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import androidx.core.view.isVisible
 import androidx.test.core.app.ApplicationProvider
-import com.example.databinding.LayoutLandscapeGestureHudBinding
+import org.robolectric.Shadows
+import com.example.databinding.LayoutLandscapeZoomHudBinding
+import com.example.databinding.LayoutVerticalGestureMeterBinding
 import com.example.ui.player.LandscapeGestureController
+import com.example.ui.player.LandscapeLockController
+import com.example.ui.player.LandscapeZoomController
 import com.example.ui.player.ZoomableFrameLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,29 +105,118 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `landscape gesture controller updates brightness volume boost and horizontal seek HUD`() {
+    fun `landscape gesture controller renders vertical left brightness, vertical right volume boost, and silent live seek for native scrubber`() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        val binding = LayoutLandscapeGestureHudBinding.inflate(LayoutInflater.from(activity))
-        val controller = LandscapeGestureController(activity, activity.window, binding)
+        val inflater = LayoutInflater.from(activity)
+        val brightnessBinding = LayoutVerticalGestureMeterBinding.inflate(inflater)
+        val volumeBinding = LayoutVerticalGestureMeterBinding.inflate(inflater)
+
+        val controller = LandscapeGestureController(
+            context = activity,
+            window = activity.window,
+            brightnessBinding = brightnessBinding,
+            volumeBinding = volumeBinding
+        )
 
         controller.beginBrightnessGesture()
         controller.adjustBrightnessBy(0.30f)
-        assertTrue(binding.gestureHudRoot.isVisible)
-        assertTrue(binding.tvGestureValue.text.toString().endsWith("%"))
+        assertTrue(brightnessBinding.verticalMeterRoot.isVisible)
+        assertFalse(volumeBinding.verticalMeterRoot.isVisible)
+        assertTrue(brightnessBinding.tvVerticalPercent.text.toString().endsWith("%"))
+        assertTrue(brightnessBinding.verticalTrackFill.layoutParams.height > 0)
 
         controller.beginVolumeGesture()
         controller.adjustVolumeBy(1.5f)
-        assertTrue(binding.tvGestureSubBadge.isVisible)
-        assertTrue(binding.tvGestureValue.text.toString().endsWith("%"))
+        assertTrue(volumeBinding.verticalMeterRoot.isVisible)
+        assertFalse(brightnessBinding.verticalMeterRoot.isVisible)
+        assertTrue(volumeBinding.tvVerticalTag.isVisible)
+        assertTrue(volumeBinding.tvVerticalPercent.text.toString().endsWith("%"))
+        assertTrue(volumeBinding.verticalTrackFill.layoutParams.height > 0)
 
         controller.beginSeekGesture(currentSec = 60, durationSec = 300)
+        assertFalse(brightnessBinding.verticalMeterRoot.isVisible)
+        assertFalse(volumeBinding.verticalMeterRoot.isVisible)
+
         val target = controller.adjustSeekBy(totalDxNorm = 0.25f)
         assertTrue(target > 60)
-        assertTrue(binding.tvGestureValue.text.toString().startsWith("+"))
-        assertTrue(binding.tvGestureSubBadge.text.toString().contains("/"))
+        assertTrue(controller.shouldDispatchLiveSeek(target, nowMs = 1000L))
+        assertFalse(controller.shouldDispatchLiveSeek(target + 2, nowMs = 1020L))
+        assertTrue(controller.shouldDispatchLiveSeek(target + 5, nowMs = 1200L))
+        assertFalse(brightnessBinding.verticalMeterRoot.isVisible)
+        assertFalse(volumeBinding.verticalMeterRoot.isVisible)
 
         val committed = controller.finishSeekGesture(commit = true)
         assertEquals(target, committed)
-        assertFalse(binding.gestureProgressBar.isIndeterminate)
+    }
+
+    @Test
+    fun `zoom controller hides HUD when suppressed without losing zoom scale`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val zoomBinding = LayoutLandscapeZoomHudBinding.inflate(LayoutInflater.from(activity))
+        val controller = LandscapeZoomController(
+            binding = zoomBinding,
+            onApplyZoomToWeb = { _, _, _, _ -> },
+            onQueryFillScale = { cb -> cb(1.30f) }
+        )
+        controller.setup()
+        controller.activate(showHudImmediately = true)
+        controller.applyPinchScaleFactor(1.5f)
+        assertTrue(zoomBinding.zoomHudRoot.isVisible)
+        assertTrue(controller.scale > 1.4f)
+
+        controller.setHudSuppressed(true)
+        assertFalse(zoomBinding.zoomHudRoot.isVisible)
+        assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
+        assertTrue(controller.scale > 1.4f)
+
+        controller.onSurfaceTouched()
+        assertFalse(zoomBinding.zoomHudRoot.isVisible)
+
+        controller.setHudSuppressed(false)
+        controller.onSurfaceTouched()
+        assertTrue(zoomBinding.zoomHudRoot.isVisible)
+    }
+
+    @Test
+    fun `landscape lock controller toggles visibility on tap and locks or unlocks via shield and lock icon`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val lockButton = ImageButton(activity).apply { visibility = View.GONE }
+        val lockShield = View(activity).apply { visibility = View.GONE }
+        val lockEvents = mutableListOf<Boolean>()
+
+        val controller = LandscapeLockController(lockButton, lockShield) { locked ->
+            lockEvents.add(locked)
+        }
+        controller.setup()
+        controller.setAvailability(true)
+
+        // Tap video -> button appears; tap again -> hides
+        controller.toggleButtonVisibility()
+        assertTrue(controller.isButtonShowing)
+        assertTrue(lockButton.isVisible)
+        controller.toggleButtonVisibility()
+        assertFalse(controller.isButtonShowing)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        assertFalse(lockButton.isVisible)
+
+        // Tap video -> tap lock icon -> locks & engages shield
+        controller.toggleButtonVisibility()
+        assertTrue(lockButton.isVisible)
+        lockButton.performClick()
+        assertTrue(controller.isLocked)
+        assertTrue(lockShield.isVisible)
+        assertEquals(listOf(true), lockEvents)
+
+        // Tap shield when button hidden -> reveals lock button
+        controller.hideButtonImmediately()
+        assertFalse(lockButton.isVisible)
+        lockShield.performClick()
+        assertTrue(lockButton.isVisible)
+
+        // Tap lock button again -> unlocks & hides shield
+        lockButton.performClick()
+        assertFalse(controller.isLocked)
+        assertFalse(lockShield.isVisible)
+        assertEquals(listOf(true, false), lockEvents)
     }
 }
