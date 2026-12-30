@@ -193,15 +193,21 @@ class AdBlockEngineTest {
         assertFalse(watchDocStart.contains("\$baseDocBg"))
         assertFalse(watchDocStart.contains("\$watchSkeletonBg"))
 
-        // Simulated fullscreen hooks keep watch video inside Chromium compositor so pinch-to-zoom works
+        // Simulated fullscreen hooks keep watch video inside Chromium compositor and trigger layout resize
         assertTrue(watchDocStart.contains("__tlEnterSimulatedFullscreen"))
         assertTrue(watchDocStart.contains("__tlExitSimulatedFullscreen"))
         assertTrue(watchDocStart.contains("setSimulatedFullscreen"))
         assertTrue(watchDocStart.contains("webkitEnterFullscreen"))
+        assertTrue(watchDocStart.contains("new Event('resize')"))
+        assertTrue(watchDocStart.contains("--yt-spec-brand-background-primary"))
 
-        // Landscape zoom keeps video bounded with z-index 1 under controls (z-index 50)
+        // Landscape zoom keeps player at z-index 1 under #player-control-overlay/controls (z-index 9999)
         assertTrue(watchScript.contains("overflow: hidden !important;"))
-        assertTrue(watchScript.contains("z-index: 50 !important;"))
+        assertTrue(watchScript.contains("z-index: 9990 !important;"))
+        assertTrue(watchScript.contains("z-index: 1 !important;"))
+        assertTrue(watchScript.contains("z-index: 9999 !important;"))
+        assertTrue(watchScript.contains("#player-control-overlay"))
+        assertTrue(watchScript.contains("--yt-spec-brand-background-primary"))
         assertTrue(watchScript.contains("svg:not([data-tl-blue-done])"))
     }
 }

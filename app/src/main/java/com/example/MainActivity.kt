@@ -95,8 +95,6 @@ class MainActivity :
     private lateinit var watchMiniPlayerController: WatchMiniPlayerController
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var splashDismissed = false
-    private val splashFallbackRunnable = Runnable { dismissSplash() }
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -119,8 +117,6 @@ class MainActivity :
     private var suppressNavSelection = false
     private var isWebViewAlive = false
     private var hasInjectedCurrentLoad = false
-    private var webCommitVisible = false
-    private val webRevealRunnable = Runnable { revealBrowseWebView(immediate = false) }
     private var lastPipParamsSignature: String? = null
 
     private var currentVideoUrl: String = YoutubeUrlHelper.HOME_URL
@@ -215,8 +211,6 @@ class MainActivity :
         )
         isPipReceiverRegistered = true
 
-        mainHandler.postDelayed(splashFallbackRunnable, 1600L)
-
         val initialUrl = extractIncomingUrl(intent) ?: YoutubeUrlHelper.HOME_URL
         if (savedInstanceState != null) {
             binding.webView.restoreState(savedInstanceState)
@@ -225,7 +219,6 @@ class MainActivity :
             currentVideoChannel = savedInstanceState.getString(STATE_CURRENT_CHANNEL, "")
             isLibraryVisible = savedInstanceState.getBoolean(STATE_LIBRARY_VISIBLE, false)
             isSubscriptionsVisible = savedInstanceState.getBoolean(STATE_SUBSCRIPTIONS_VISIBLE, false)
-            dismissSplash()
         } else if (isNetworkAvailable()) {
             val initialRoute = YoutubeUrlHelper.detectRoute(initialUrl)
             if (initialRoute == AppRoute.WATCH && YoutubeUrlHelper.isWatchableVideoUrl(initialUrl)) {
@@ -236,7 +229,6 @@ class MainActivity :
             }
         } else {
             showOfflineOverlay()
-            dismissSplash()
         }
 
         if (isLibraryVisible) ensureLibraryFragment(commitNow = true)
@@ -257,6 +249,13 @@ class MainActivity :
         }
 
         observeSettings()
+
+        Looper.myQueue().addIdleHandler {
+            if (!isFinishing && !isDestroyed && ::watchMiniPlayerController.isInitialized) {
+                watchMiniPlayerController.prewarm()
+            }
+            false
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -480,9 +479,6 @@ class MainActivity :
                 super.onPageStarted(view, url, favicon)
                 hasMainFrameError = false
                 hasInjectedCurrentLoad = false
-                if (!url.isNullOrBlank() && url != "about:blank") {
-                    maskBrowseWebViewForNavigation()
-                }
                 binding.pageProgressBar.isVisible =
                     !isLibraryVisible && !isSubscriptionsVisible && !isFullscreen && !isWatchExpanded()
                 binding.pageProgressBar.progress = 15
@@ -506,31 +502,25 @@ class MainActivity :
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
-                webCommitVisible = true
                 if (!hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
-                    injectAdBlockAndCleanup(revealOnDone = true)
-                } else {
-                    revealBrowseWebView(immediate = false)
+                    injectAdBlockAndCleanup()
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                webCommitVisible = true
                 binding.swipeRefreshLayout.isRefreshing = false
                 binding.pageProgressBar.isVisible = false
-                if (!hasMainFrameError && !isLibraryVisible && !isSubscriptionsVisible) {
+                if (!hasMainFrameError) {
                     binding.offlineOverlay.root.isVisible = false
                     binding.swipeRefreshLayout.isVisible = true
                 }
                 if (!hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
-                    injectAdBlockAndCleanup(revealOnDone = true)
+                    injectAdBlockAndCleanup()
                 } else {
-                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();") {
-                        revealBrowseWebView(immediate = false)
-                    }
+                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();")
                     syncSubscriptionsToWebView()
                     if (isWatchActive()) {
                         safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
@@ -539,7 +529,6 @@ class MainActivity :
                 if (!url.isNullOrBlank()) {
                     syncUiForUrl(url)
                 }
-                dismissSplash()
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -567,7 +556,6 @@ class MainActivity :
                         binding.swipeRefreshLayout.isRefreshing = false
                         binding.pageProgressBar.isVisible = false
                         showOfflineOverlay()
-                        dismissSplash()
                     }
                 }
             }
@@ -607,11 +595,7 @@ class MainActivity :
                 binding.pageProgressBar.setProgressCompat(newProgress, true)
                 if (newProgress >= 12 && !hasInjectedCurrentLoad) {
                     hasInjectedCurrentLoad = true
-                    injectAdBlockAndCleanup(revealOnDone = webCommitVisible)
-                }
-                if (newProgress >= 45 && webCommitVisible && hasInjectedCurrentLoad) {
-                    revealBrowseWebView(immediate = false)
-                    dismissSplash()
+                    injectAdBlockAndCleanup()
                 }
             }
 
@@ -645,32 +629,6 @@ class MainActivity :
         }
     }
 
-    private fun maskBrowseWebViewForNavigation() {
-        if (!isWebViewAlive || isLibraryVisible || isSubscriptionsVisible || isFullscreen) return
-        webCommitVisible = false
-        mainHandler.removeCallbacks(webRevealRunnable)
-        binding.webView.animate().cancel()
-        binding.webView.alpha = 0f
-        mainHandler.postDelayed(webRevealRunnable, 380L)
-    }
-
-    private fun revealBrowseWebView(immediate: Boolean) {
-        mainHandler.removeCallbacks(webRevealRunnable)
-        if (!isWebViewAlive || isFinishing || isDestroyed) return
-        val wv = binding.webView
-        if (wv.alpha >= 0.99f) return
-        wv.animate().cancel()
-        if (immediate) {
-            wv.alpha = 1f
-        } else {
-            wv.animate()
-                .alpha(1f)
-                .setDuration(75L)
-                .withLayer()
-                .start()
-        }
-    }
-
     private fun safeEvalJs(script: String, callback: ((String?) -> Unit)? = null) {
         if (!isWebViewAlive || isFinishing || isDestroyed) return
         runCatching {
@@ -678,22 +636,13 @@ class MainActivity :
         }
     }
 
-    private fun injectAdBlockAndCleanup(revealOnDone: Boolean = false) {
+    private fun injectAdBlockAndCleanup() {
         val script = adBlockEngine.buildInjectionScript(
             isDarkTheme = isDarkModeActive(),
             settings = repository.appSettings.value,
             isWatchWebView = false
         )
-        safeEvalJs(script) {
-            if (!isFinishing && !isDestroyed && isWebViewAlive) {
-                if (revealOnDone || webCommitVisible) {
-                    revealBrowseWebView(immediate = false)
-                }
-                if (webCommitVisible && binding.webView.progress >= 45) {
-                    dismissSplash()
-                }
-            }
-        }
+        safeEvalJs(script)
         syncSubscriptionsToWebView()
         if (isWatchActive()) {
             safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
@@ -908,7 +857,7 @@ class MainActivity :
             ContextCompat.getColor(this, R.color.yt_red)
         )
         binding.swipeRefreshLayout.setProgressBackgroundColorSchemeColor(
-            ContextCompat.getColor(this, R.color.yt_surface_elevated)
+            ContextCompat.getColor(this, R.color.yt_surface)
         )
         binding.swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
             binding.webView.scrollY > 2 ||
@@ -1033,13 +982,8 @@ class MainActivity :
     private fun openSearchOverlay(initialQuery: String) {
         isSearchOverlayVisible = true
         binding.searchOverlay.root.animate().cancel()
-        binding.searchOverlay.root.alpha = 0f
+        binding.searchOverlay.root.alpha = 1f
         binding.searchOverlay.root.isVisible = true
-        binding.searchOverlay.root.animate()
-            .alpha(1f)
-            .setDuration(90L)
-            .withLayer()
-            .start()
         binding.searchOverlay.etSearchQuery.setText(initialQuery)
         binding.searchOverlay.etSearchQuery.setSelection(initialQuery.length)
         binding.searchOverlay.btnSearchClear.isVisible = initialQuery.isNotEmpty()
@@ -1350,13 +1294,17 @@ class MainActivity :
 
     private fun updateTopHeaderForUrl(url: String?) {
         if (!::binding.isInitialized) return
-        if (isLibraryVisible || isSubscriptionsVisible || isFullscreen || isLandscapeWatch || isInPipModeSafe()) {
-            binding.topHeaderBar.isVisible = false
+        if (isFullscreen || isLandscapeWatch || isInPipModeSafe()) {
+            binding.topHeaderBar.visibility = View.GONE
+            return
+        }
+        if (isLibraryVisible || isSubscriptionsVisible) {
+            binding.topHeaderBar.visibility = View.INVISIBLE
             return
         }
         if (isWatchExpanded()) {
             val routeBehind = YoutubeUrlHelper.detectRoute(url)
-            binding.topHeaderBar.visibility = if (routeBehind == AppRoute.WATCH || routeBehind == AppRoute.SHORTS) {
+            binding.topHeaderBar.visibility = if (routeBehind == AppRoute.SHORTS) {
                 View.GONE
             } else {
                 View.INVISIBLE
@@ -1386,8 +1334,11 @@ class MainActivity :
                 binding.headerSpacer.isVisible = false
                 binding.btnHeaderSearch.isVisible = false
             }
-            AppRoute.WATCH, AppRoute.SHORTS -> {
-                binding.topHeaderBar.isVisible = false
+            AppRoute.WATCH -> {
+                binding.topHeaderBar.visibility = View.INVISIBLE
+            }
+            AppRoute.SHORTS -> {
+                binding.topHeaderBar.visibility = View.GONE
             }
             AppRoute.OTHER -> {
                 binding.topHeaderBar.isVisible = true
@@ -1435,7 +1386,7 @@ class MainActivity :
             normalized,
             repository.appSettings.value.preferredRegionCode
         )
-        maskBrowseWebViewForNavigation()
+        binding.webView.alpha = 1f
         binding.offlineOverlay.root.isVisible = false
         binding.swipeRefreshLayout.isVisible = true
         binding.webView.loadUrl(regionized)
@@ -1448,34 +1399,43 @@ class MainActivity :
         isLibraryVisible = false
         isSubscriptionsVisible = false
         binding.swipeRefreshLayout.isEnabled =
-            repository.appSettings.value.swipeRefreshEnabled && !isFullscreen
+            repository.appSettings.value.swipeRefreshEnabled && !isFullscreen && !isLandscapeWatch && !isWatchExpanded()
+
+        binding.swipeRefreshLayout.alpha = 1f
+        binding.swipeRefreshLayout.isVisible = !hasMainFrameError
+        binding.offlineOverlay.root.isVisible = hasMainFrameError
+
+        binding.libraryContainer.animate().cancel()
+        binding.subscriptionsContainer.animate().cancel()
 
         if (animate && wasOverlay) {
             if (wasLibrary) {
-                binding.libraryContainer.animate().alpha(0f).setDuration(120L).withLayer().withEndAction {
-                    binding.libraryContainer.isVisible = false
-                    binding.libraryContainer.alpha = 1f
+                binding.libraryContainer.animate().alpha(0f).setDuration(95L).withEndAction {
+                    if (!isLibraryVisible) {
+                        binding.libraryContainer.isVisible = false
+                        binding.libraryContainer.alpha = 1f
+                    }
                 }.start()
             } else {
                 binding.libraryContainer.isVisible = false
+                binding.libraryContainer.alpha = 1f
             }
             if (wasSubs) {
-                binding.subscriptionsContainer.animate().alpha(0f).setDuration(120L).withLayer().withEndAction {
-                    binding.subscriptionsContainer.isVisible = false
-                    binding.subscriptionsContainer.alpha = 1f
+                binding.subscriptionsContainer.animate().alpha(0f).setDuration(95L).withEndAction {
+                    if (!isSubscriptionsVisible) {
+                        binding.subscriptionsContainer.isVisible = false
+                        binding.subscriptionsContainer.alpha = 1f
+                    }
                 }.start()
             } else {
                 binding.subscriptionsContainer.isVisible = false
+                binding.subscriptionsContainer.alpha = 1f
             }
-            val targetView = if (hasMainFrameError) binding.offlineOverlay.root else binding.swipeRefreshLayout
-            targetView.alpha = 0f
-            targetView.isVisible = true
-            targetView.animate().alpha(1f).setDuration(130L).withLayer().start()
         } else {
             binding.libraryContainer.isVisible = false
+            binding.libraryContainer.alpha = 1f
             binding.subscriptionsContainer.isVisible = false
-            binding.swipeRefreshLayout.isVisible = !hasMainFrameError
-            binding.offlineOverlay.root.isVisible = hasMainFrameError
+            binding.subscriptionsContainer.alpha = 1f
         }
         updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
     }
@@ -1506,23 +1466,26 @@ class MainActivity :
         isLibraryVisible = true
         isSubscriptionsVisible = false
         updateLandscapeWatchState()
+        binding.subscriptionsContainer.animate().cancel()
         binding.subscriptionsContainer.isVisible = false
         binding.subscriptionsContainer.alpha = 1f
-        binding.topHeaderBar.isVisible = false
+        if (!isFullscreen && !isLandscapeWatch && !isInPipModeSafe()) {
+            binding.topHeaderBar.visibility = View.INVISIBLE
+        }
         binding.swipeRefreshLayout.isEnabled = false
+        binding.swipeRefreshLayout.isVisible = !hasMainFrameError
+        binding.swipeRefreshLayout.alpha = 1f
         binding.pageProgressBar.isVisible = false
+        binding.offlineOverlay.root.isVisible = false
 
+        binding.libraryContainer.animate().cancel()
         if (animate && !wasLibrary) {
-            binding.swipeRefreshLayout.isVisible = false
-            binding.offlineOverlay.root.isVisible = false
             binding.libraryContainer.alpha = 0f
             binding.libraryContainer.isVisible = true
-            binding.libraryContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
+            binding.libraryContainer.animate().alpha(1f).setDuration(95L).start()
         } else {
             binding.libraryContainer.alpha = 1f
             binding.libraryContainer.isVisible = true
-            binding.swipeRefreshLayout.isVisible = false
-            binding.offlineOverlay.root.isVisible = false
         }
     }
 
@@ -1532,23 +1495,26 @@ class MainActivity :
         isSubscriptionsVisible = true
         isLibraryVisible = false
         updateLandscapeWatchState()
+        binding.libraryContainer.animate().cancel()
         binding.libraryContainer.isVisible = false
         binding.libraryContainer.alpha = 1f
-        binding.topHeaderBar.isVisible = false
+        if (!isFullscreen && !isLandscapeWatch && !isInPipModeSafe()) {
+            binding.topHeaderBar.visibility = View.INVISIBLE
+        }
         binding.swipeRefreshLayout.isEnabled = false
+        binding.swipeRefreshLayout.isVisible = !hasMainFrameError
+        binding.swipeRefreshLayout.alpha = 1f
         binding.pageProgressBar.isVisible = false
+        binding.offlineOverlay.root.isVisible = false
 
+        binding.subscriptionsContainer.animate().cancel()
         if (animate && !wasSubs) {
-            binding.swipeRefreshLayout.isVisible = false
-            binding.offlineOverlay.root.isVisible = false
             binding.subscriptionsContainer.alpha = 0f
             binding.subscriptionsContainer.isVisible = true
-            binding.subscriptionsContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
+            binding.subscriptionsContainer.animate().alpha(1f).setDuration(95L).start()
         } else {
             binding.subscriptionsContainer.alpha = 1f
             binding.subscriptionsContainer.isVisible = true
-            binding.swipeRefreshLayout.isVisible = false
-            binding.offlineOverlay.root.isVisible = false
         }
         subsFragment.refreshIfNeeded()
     }
@@ -1557,28 +1523,6 @@ class MainActivity :
         if (isLibraryVisible || isSubscriptionsVisible) return
         binding.swipeRefreshLayout.isVisible = false
         binding.offlineOverlay.root.isVisible = true
-    }
-
-    private fun dismissSplash() {
-        if (splashDismissed || isFinishing || isDestroyed) return
-        splashDismissed = true
-        mainHandler.removeCallbacks(splashFallbackRunnable)
-        binding.splashOverlay.root.animate()
-            .alpha(0f)
-            .setDuration(140L)
-            .withLayer()
-            .withEndAction {
-                if (!isFinishing && !isDestroyed) {
-                    binding.splashOverlay.root.isVisible = false
-                    Looper.myQueue().addIdleHandler {
-                        if (!isFinishing && !isDestroyed && ::watchMiniPlayerController.isInitialized) {
-                            watchMiniPlayerController.prewarm()
-                        }
-                        false
-                    }
-                }
-            }
-            .start()
     }
 
     private fun enterFullscreenMode(view: View) {
@@ -2011,7 +1955,8 @@ class MainActivity :
             binding.libraryContainer.isVisible = isLibraryVisible
             binding.subscriptionsContainer.isVisible = isSubscriptionsVisible
             val showingOverlay = isLibraryVisible || isSubscriptionsVisible
-            binding.swipeRefreshLayout.isVisible = !showingOverlay && !hasMainFrameError
+            binding.swipeRefreshLayout.isVisible = !hasMainFrameError
+            binding.swipeRefreshLayout.alpha = 1f
             binding.offlineOverlay.root.isVisible = !showingOverlay && hasMainFrameError
             updateLandscapeWatchState()
             updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
@@ -2511,8 +2456,6 @@ class MainActivity :
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(splashFallbackRunnable)
-        mainHandler.removeCallbacks(webRevealRunnable)
         if (isPipReceiverRegistered) {
             isPipReceiverRegistered = false
             runCatching { unregisterReceiver(pipActionReceiver) }

@@ -218,6 +218,8 @@
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:background="@color/yt_bg"
+        android:clickable="true"
+        android:focusable="true"
         android:visibility="gone"
         app:layout_constraintBottom_toTopOf="@id/navDivider"
         app:layout_constraintEnd_toEndOf="parent"
@@ -230,6 +232,8 @@
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:background="@color/yt_bg"
+        android:clickable="true"
+        android:focusable="true"
         android:visibility="gone"
         app:layout_constraintBottom_toTopOf="@id/navDivider"
         app:layout_constraintEnd_toEndOf="parent"
@@ -392,18 +396,5 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="parent"
         app:tint="@color/yt_white" />
-
-    <!-- Instant native launch splash overlay matching theme -->
-    <include
-        android:id="@+id/splashOverlay"
-        layout="@layout/layout_splash"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:elevation="32dp"
-        android:visibility="visible"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

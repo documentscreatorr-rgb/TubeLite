@@ -130,8 +130,6 @@ class WatchMiniPlayerController(
     private var stateBeforePip: WatchPlayerState = WatchPlayerState.EXPANDED
     private var isWebViewAlive = false
     private var hasInjectedLoad = false
-    private var watchCommitVisible = false
-    private val watchRevealRunnable = Runnable { revealWatchWebViewSmoothly(immediate = false) }
     private var isLargeMode = false
     private var isSnappedLeft = false
     private var isMuted = false
@@ -237,7 +235,6 @@ class WatchMiniPlayerController(
             binding.watchWebView.url != "about:blank"
 
         if (sameVideo) {
-            revealWatchWebViewSmoothly(immediate = true)
             pendingExplicitResumeSec = explicitResumeSec.coerceAtLeast(0)
             if (pendingExplicitResumeSec > 1) {
                 lastAutoResumedVideoId = null
@@ -254,7 +251,7 @@ class WatchMiniPlayerController(
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         hasInjectedLoad = false
-        maskWatchWebViewForLoad()
+        binding.watchWebView.alpha = 1f
         activeVideoId = videoId
         activeVideoUrl = watchUrl
         activeVideoTitle = ""
@@ -287,15 +284,13 @@ class WatchMiniPlayerController(
                 WatchPlayerState.HIDDEN -> {
                     state = WatchPlayerState.EXPANDED
                     applyExpandedCardLayout(clearTransform = true)
-                    binding.miniPlayerCard.isVisible = true
+                    binding.miniPlayerCard.animate().cancel()
+                    binding.miniPlayerCard.scaleX = 1f
+                    binding.miniPlayerCard.scaleY = 1f
+                    binding.miniPlayerCard.translationX = 0f
                     binding.miniPlayerCard.translationY = 0f
-                    binding.miniPlayerCard.alpha = 0f
-                    binding.miniPlayerCard.animate()
-                        .alpha(1f)
-                        .setInterpolator(FastOutSlowInInterpolator())
-                        .setDuration(140L)
-                        .withLayer()
-                        .start()
+                    binding.miniPlayerCard.alpha = 1f
+                    binding.miniPlayerCard.isVisible = true
                     host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
                 }
                 WatchPlayerState.MINI -> {
@@ -538,12 +533,9 @@ class WatchMiniPlayerController(
     fun close(animate: Boolean) {
         binding.watchZoomContainer.cancelActiveGesture()
         mainHandler.removeCallbacks(autoHideControlsRunnable)
-        mainHandler.removeCallbacks(watchRevealRunnable)
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         interactiveDragStarted = false
-        watchCommitVisible = false
-        binding.watchWebView.animate().cancel()
         binding.watchWebView.alpha = 1f
 
         if (isActive) {
@@ -914,7 +906,6 @@ class WatchMiniPlayerController(
 
     fun destroy() {
         mainHandler.removeCallbacks(autoHideControlsRunnable)
-        mainHandler.removeCallbacks(watchRevealRunnable)
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         if (isActive) saveCurrentProgress(force = true)
@@ -1095,7 +1086,6 @@ class WatchMiniPlayerController(
                 super.onPageStarted(view, url, favicon)
                 if (url.isNullOrBlank() || url == "about:blank") return
                 hasInjectedLoad = false
-                maskWatchWebViewForLoad()
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     safeEvalJs(
                         adBlockEngine.buildDocumentStartAdBlockScript(
@@ -1112,12 +1102,9 @@ class WatchMiniPlayerController(
                 super.onPageCommitVisible(view, url)
                 if (!isActive || !isWebViewAlive) return
                 if (url.isNullOrBlank() || url == "about:blank") return
-                watchCommitVisible = true
                 if (!hasInjectedLoad) {
                     hasInjectedLoad = true
-                    injectWatchScript(revealOnDone = true)
-                } else {
-                    revealWatchWebViewSmoothly(immediate = false)
+                    injectWatchScript()
                 }
             }
 
@@ -1125,14 +1112,11 @@ class WatchMiniPlayerController(
                 super.onPageFinished(view, url)
                 if (!isActive || !isWebViewAlive) return
                 if (url.isNullOrBlank() || url == "about:blank") return
-                watchCommitVisible = true
                 if (!hasInjectedLoad) {
                     hasInjectedLoad = true
-                    injectWatchScript(revealOnDone = true)
+                    injectWatchScript()
                 } else {
-                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();") {
-                        revealWatchWebViewSmoothly(immediate = false)
-                    }
+                    safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();")
                     syncSubscriptions()
                 }
             }
@@ -1157,42 +1141,13 @@ class WatchMiniPlayerController(
         }
     }
 
-    private fun maskWatchWebViewForLoad() {
-        watchCommitVisible = false
-        mainHandler.removeCallbacks(watchRevealRunnable)
-        binding.watchWebView.animate().cancel()
-        binding.watchWebView.alpha = 0f
-        mainHandler.postDelayed(watchRevealRunnable, 380L)
-    }
-
-    private fun revealWatchWebViewSmoothly(immediate: Boolean) {
-        mainHandler.removeCallbacks(watchRevealRunnable)
-        if (!isWebViewAlive || activity.isFinishing || activity.isDestroyed) return
-        val wv = binding.watchWebView
-        if (wv.alpha >= 0.99f) return
-        wv.animate().cancel()
-        if (immediate) {
-            wv.alpha = 1f
-        } else {
-            wv.animate()
-                .alpha(1f)
-                .setDuration(85L)
-                .withLayer()
-                .start()
-        }
-    }
-
-    private fun injectWatchScript(revealOnDone: Boolean = false) {
+    private fun injectWatchScript() {
         val script = adBlockEngine.buildInjectionScript(
             isDarkTheme = isDarkMode(),
             settings = repository.appSettings.value,
             isWatchWebView = true
         )
-        safeEvalJs(script) {
-            if ((revealOnDone || watchCommitVisible) && isActive) {
-                revealWatchWebViewSmoothly(immediate = false)
-            }
-        }
+        safeEvalJs(script)
         syncSubscriptions()
         when (state) {
             WatchPlayerState.MINI -> safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))

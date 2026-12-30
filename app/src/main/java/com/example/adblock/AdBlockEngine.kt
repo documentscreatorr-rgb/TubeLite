@@ -346,12 +346,19 @@ class AdBlockEngine(
               const docStartCss = `
                 :root, html, body, ytm-app {
                   --yt-spec-base-background: $earlyBgHex !important;
+                  --yt-spec-brand-background-primary: $earlyBgHex !important;
+                  --yt-spec-brand-background-secondary: $earlySurfaceHex !important;
+                  --yt-spec-brand-background-solid: $earlyBgHex !important;
                   --yt-spec-raised-background: $earlySurfaceHex !important;
                   --yt-spec-menu-background: $earlyElevatedHex !important;
+                  --yt-spec-inverted-background: $earlySurfaceHex !important;
+                  --yt-spec-frosted-glass-background: $earlyBgHex !important;
+                  --yt-spec-static-overlay-background-heavy: $earlySurfaceHex !important;
                   --yt-spec-general-background-a: $earlySurfaceHex !important;
                   --yt-spec-general-background-b: $earlyBgHex !important;
                   --yt-spec-general-background-c: $earlyElevatedHex !important;
                   --yt-spec-badge-chip-background: $earlyChipBg !important;
+                  --yt-spec-additive-background: $earlyChipBg !important;
                   --yt-spec-text-primary: $earlyTextHex !important;
                   --yt-spec-text-secondary: $earlySubTextHex !important;
                   --yt-spec-static-brand-red: #0D6EFD !important;
@@ -373,8 +380,10 @@ class AdBlockEngine(
                 ytm-single-column-browse-results-renderer, ytm-single-column-watch-next-results-renderer,
                 ytm-section-list-renderer, ytm-item-section-renderer, ytm-rich-grid-renderer,
                 ytm-feed-filter-chip-bar-renderer, .chip-bar-container, .feed-filter-chip-bar-container,
+                ytm-chip-bar-renderer, .rich-grid-chip-bar-wrapper, yt-chip-cloud-renderer,
                 ytm-watch-metadata, ytm-slim-video-metadata-section-renderer, #below, .watch-below-the-player {
                   background-color: $earlyBgHex !important;
+                  background-image: none !important;
                   color: $earlyTextHex !important;
                 }
                 ytm-mobile-topbar-renderer,
@@ -389,16 +398,23 @@ class AdBlockEngine(
                 header.mobile-topbar-header,
                 header[role="banner"],
                 .mobile-topbar-header,
+                .mobile-topbar-header-background,
                 .mobile-topbar-header-content,
                 .ytm-topbar-header,
+                ytm-topbar-header-background,
                 .ytm-header-bar,
+                .sticky-header,
                 ytm-search-bar-renderer,
                 ytm-searchbox,
+                yt-searchbox,
+                .ytSearchboxComponentHost,
+                .ytSearchboxComponentInputBox,
                 .search-bar-container,
                 .searchbox-input-wrapper,
                 ytm-pivot-bar-renderer,
                 yt-page-navigation-progress,
                 ytm-navigation-progress-bar,
+                #progress,
                 #progress.yt-page-navigation-progress,
                 ytm-smart-app-banner-renderer,
                 ytm-app-promo-banner-renderer,
@@ -484,17 +500,27 @@ class AdBlockEngine(
                 if (!st || !st.parentNode || (document.head && document.head.lastElementChild !== st)) {
                   injectEarlyBlueThemeCss();
                 }
-                if (document.readyState === 'interactive' || document.readyState === 'complete') {
+                if (window.__tubeliteInitialized) {
                   docStartObs.disconnect();
                 }
               });
-              docStartObs.observe(document, { childList: true, subtree: true });
+              docStartObs.observe(document.documentElement || document, { childList: true, subtree: false });
               if (typeof document !== 'undefined' && document.addEventListener) {
                 document.addEventListener('DOMContentLoaded', function() {
-                  docStartObs.disconnect();
                   injectEarlyBlueThemeCss();
+                  if (document.head) {
+                    try {
+                      docStartObs.disconnect();
+                      if (!window.__tubeliteInitialized) {
+                        docStartObs.observe(document.head, { childList: true, subtree: false });
+                      }
+                    } catch (_) {}
+                  }
                 }, { once: true });
               }
+              setTimeout(function() {
+                try { docStartObs.disconnect(); } catch (_) {}
+              }, 4000);
             }
           } catch (_) {}
           if (typeof document !== 'undefined' && document.addEventListener) {
@@ -649,6 +675,7 @@ class AdBlockEngine(
                         targetEl.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
                         targetEl.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: true }));
                       }
+                      window.dispatchEvent(new Event('resize'));
                     } catch (_) {}
                   }, 0);
                 }
@@ -1407,17 +1434,32 @@ class AdBlockEngine(
             ytm-mobile-topbar-renderer,
             yt-mobile-topbar-renderer,
             ytm-header-bar-renderer,
+            tp-yt-app-header,
             #header-bar,
+            #masthead,
+            #masthead-container,
+            ytd-masthead,
             header#header-bar,
             header.mobile-topbar-header,
             header[role="banner"],
             .mobile-topbar-header,
+            .mobile-topbar-header-background,
+            .mobile-topbar-header-content,
+            .ytm-topbar-header,
+            ytm-topbar-header-background,
             .ytm-header-bar,
+            .sticky-header,
             ytm-search-bar-renderer,
+            ytm-searchbox,
+            yt-searchbox,
+            .ytSearchboxComponentHost,
+            .ytSearchboxComponentInputBox,
+            .search-bar-container,
             .searchbox-input-wrapper,
             ytm-app-promo-banner-renderer,
             yt-page-navigation-progress,
             ytm-navigation-progress-bar,
+            #progress,
             #progress.yt-page-navigation-progress,
             .rich-grid-skeleton-header,
             .chip-bar-skeleton,
@@ -1445,8 +1487,13 @@ class AdBlockEngine(
             }
             ytm-feed-filter-chip-bar-renderer,
             .chip-bar-container,
-            .feed-filter-chip-bar-container {
+            .feed-filter-chip-bar-container,
+            ytm-chip-bar-renderer,
+            .rich-grid-chip-bar-wrapper,
+            yt-chip-cloud-renderer {
               top: 0 !important;
+              background-color: $bgHex !important;
+              background-image: none !important;
             }
             .sticky-player,
             #player-container-id {
@@ -1475,10 +1522,7 @@ class AdBlockEngine(
               visibility: hidden !important;
             }
             html[data-tubelite-landscape-watch="true"] #player-container-id,
-            html[data-tubelite-landscape-watch="true"] .player-container,
-            html[data-tubelite-landscape-watch="true"] #player,
-            html[data-tubelite-landscape-watch="true"] #movie_player,
-            html[data-tubelite-landscape-watch="true"] .html5-video-player {
+            html[data-tubelite-landscape-watch="true"] .player-container {
               position: fixed !important;
               inset: 0 !important;
               top: 0 !important;
@@ -1491,7 +1535,25 @@ class AdBlockEngine(
               padding: 0 !important;
               overflow: hidden !important;
               background: #000000 !important;
-              z-index: 9998 !important;
+              z-index: 9990 !important;
+            }
+            html[data-tubelite-landscape-watch="true"] #player,
+            html[data-tubelite-landscape-watch="true"] #movie_player,
+            html[data-tubelite-landscape-watch="true"] .html5-video-player,
+            html[data-tubelite-landscape-watch="true"] ytm-player {
+              position: absolute !important;
+              inset: 0 !important;
+              top: 0 !important;
+              left: 0 !important;
+              width: 100% !important;
+              height: 100% !important;
+              max-width: 100% !important;
+              max-height: 100% !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              overflow: hidden !important;
+              background: #000000 !important;
+              z-index: 1 !important;
             }
             html[data-tubelite-landscape-watch="true"] .html5-video-container {
               position: absolute !important;
@@ -1516,14 +1578,26 @@ class AdBlockEngine(
               background: #000000 !important;
               z-index: 1 !important;
             }
+            html[data-tubelite-landscape-watch="true"] #player-control-overlay {
+              position: absolute !important;
+              inset: 0 !important;
+              width: 100% !important;
+              height: 100% !important;
+              z-index: 9999 !important;
+            }
             html[data-tubelite-landscape-watch="true"] ytm-custom-control,
+            html[data-tubelite-landscape-watch="true"] yt-player-controls-overlay,
             html[data-tubelite-landscape-watch="true"] .player-controls-overlay,
             html[data-tubelite-landscape-watch="true"] #movie_player .ytp-chrome-top,
             html[data-tubelite-landscape-watch="true"] #movie_player .ytp-chrome-bottom,
             html[data-tubelite-landscape-watch="true"] #movie_player .ytp-gradient-top,
             html[data-tubelite-landscape-watch="true"] #movie_player .ytp-gradient-bottom,
-            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-bezel {
-              z-index: 50 !important;
+            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-bezel,
+            html[data-tubelite-landscape-watch="true"] .ytp-chrome-top,
+            html[data-tubelite-landscape-watch="true"] .ytp-chrome-bottom {
+              z-index: 9999 !important;
+              visibility: visible !important;
+              pointer-events: auto !important;
             }
             html[data-tubelite-landscape-watch="true"] c3-overlay,
             html[data-tubelite-landscape-watch="true"] bottom-sheet-container,
@@ -1608,12 +1682,19 @@ class AdBlockEngine(
             body,
             ytm-app {
               --yt-spec-base-background: $bgHex !important;
+              --yt-spec-brand-background-primary: $bgHex !important;
+              --yt-spec-brand-background-secondary: $surfaceHex !important;
+              --yt-spec-brand-background-solid: $bgHex !important;
               --yt-spec-raised-background: $surfaceHex !important;
               --yt-spec-menu-background: $elevatedHex !important;
+              --yt-spec-inverted-background: $surfaceHex !important;
+              --yt-spec-frosted-glass-background: $bgHex !important;
+              --yt-spec-static-overlay-background-heavy: $surfaceHex !important;
               --yt-spec-general-background-a: $surfaceHex !important;
               --yt-spec-general-background-b: $bgHex !important;
               --yt-spec-general-background-c: $elevatedHex !important;
               --yt-spec-badge-chip-background: $chipBg !important;
+              --yt-spec-additive-background: $chipBg !important;
               --yt-spec-button-chip-background-hover: $chipBg !important;
               --yt-spec-10-percent-layer: $borderColor !important;
               --yt-spec-text-primary: $textHex !important;

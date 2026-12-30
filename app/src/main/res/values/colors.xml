@@ -14,9 +14,9 @@
     <color name="yt_surface_variant">#2B0D6EFD</color>
     <color name="yt_divider">#330D6EFD</color>
 
-    <!-- Translucent Blue Header & Pill Chrome -->
-    <color name="yt_header_start">#ECD2E3FF</color>
-    <color name="yt_header_end">#E0E9FBFF</color>
+    <!-- Solid Light-Blue Header & Pill Chrome -->
+    <color name="yt_header_start">#FFD2E3FF</color>
+    <color name="yt_header_end">#FFE9FBFF</color>
     <color name="yt_header_border">#400D6EFD</color>
     <color name="yt_header_action_bg">#1F0D6EFD</color>
     <color name="yt_search_pill_bg">#1A0D6EFD</color>
@@ -27,7 +27,7 @@
     <color name="yt_icon_active">#FF0D6EFD</color>
     <color name="yt_icon_inactive">#FF4F6991</color>
 
-    <color name="yt_nav_bg">#F2DCEBFF</color>
+    <color name="yt_nav_bg">#FFDCEBFF</color>
     <color name="yt_nav_indicator">#2E0D6EFD</color>
 
     <!-- Translucent Blue Chips & Controls -->

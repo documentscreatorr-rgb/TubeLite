@@ -21,6 +21,7 @@
 
         <item name="android:windowBackground">@color/yt_bg</item>
         <item name="android:windowSplashScreenBackground" tools:targetApi="s">@color/yt_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="s">@drawable/bg_transparent_splash_icon</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
