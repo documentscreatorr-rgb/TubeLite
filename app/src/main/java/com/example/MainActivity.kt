@@ -211,7 +211,7 @@ class MainActivity :
         )
         isPipReceiverRegistered = true
 
-        mainHandler.postDelayed(splashFallbackRunnable, 2000L)
+        mainHandler.postDelayed(splashFallbackRunnable, 1400L)
 
         val initialUrl = extractIncomingUrl(intent) ?: YoutubeUrlHelper.HOME_URL
         if (savedInstanceState != null) {
@@ -235,16 +235,8 @@ class MainActivity :
             dismissSplash()
         }
 
-        if (supportFragmentManager.findFragmentByTag(LibraryFragment.TAG) == null) {
-            supportFragmentManager.beginTransaction()
-                .replace(R.id.libraryContainer, LibraryFragment(), LibraryFragment.TAG)
-                .commitNow()
-        }
-        if (supportFragmentManager.findFragmentByTag(SubscriptionsFragment.TAG) == null) {
-            supportFragmentManager.beginTransaction()
-                .replace(R.id.subscriptionsContainer, SubscriptionsFragment(), SubscriptionsFragment.TAG)
-                .commitNow()
-        }
+        if (isLibraryVisible) ensureLibraryFragment(commitNow = true)
+        if (isSubscriptionsVisible) ensureSubscriptionsFragment(commitNow = true)
 
         applyAppSettingsToUi(repository.appSettings.value)
 
@@ -580,7 +572,7 @@ class MainActivity :
                 }
                 binding.pageProgressBar.isVisible = newProgress in 1..99
                 binding.pageProgressBar.setProgressCompat(newProgress, true)
-                if (newProgress >= 30) {
+                if (newProgress >= 20) {
                     dismissSplash()
                 }
                 if (newProgress >= 12 && !hasInjectedCurrentLoad) {
@@ -886,8 +878,13 @@ class MainActivity :
                 binding.searchOverlay.etSearchQuery.setSelection(query.length)
             }
         )
-        binding.searchOverlay.rvSearchSuggestions.layoutManager = LinearLayoutManager(this)
-        binding.searchOverlay.rvSearchSuggestions.adapter = searchSuggestionAdapter
+        binding.searchOverlay.rvSearchSuggestions.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            setHasFixedSize(true)
+            setItemViewCacheSize(20)
+            itemAnimator = null
+            adapter = searchSuggestionAdapter
+        }
 
         binding.searchOverlay.btnSearchBack.setOnClickListener {
             closeSearchOverlay()
@@ -1328,7 +1325,7 @@ class MainActivity :
             val targetView = if (hasMainFrameError) binding.offlineOverlay.root else binding.swipeRefreshLayout
             targetView.alpha = 0f
             targetView.isVisible = true
-            targetView.animate().alpha(1f).setDuration(150L).start()
+            targetView.animate().alpha(1f).setDuration(130L).withLayer().start()
         } else {
             binding.libraryContainer.isVisible = false
             binding.subscriptionsContainer.isVisible = false
@@ -1338,7 +1335,28 @@ class MainActivity :
         updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
     }
 
+    private fun ensureLibraryFragment(commitNow: Boolean = true): LibraryFragment {
+        val existing = supportFragmentManager.findFragmentByTag(LibraryFragment.TAG) as? LibraryFragment
+        if (existing != null) return existing
+        val fragment = LibraryFragment()
+        val tx = supportFragmentManager.beginTransaction()
+            .replace(R.id.libraryContainer, fragment, LibraryFragment.TAG)
+        if (commitNow) tx.commitNow() else tx.commitAllowingStateLoss()
+        return fragment
+    }
+
+    private fun ensureSubscriptionsFragment(commitNow: Boolean = true): SubscriptionsFragment {
+        val existing = supportFragmentManager.findFragmentByTag(SubscriptionsFragment.TAG) as? SubscriptionsFragment
+        if (existing != null) return existing
+        val fragment = SubscriptionsFragment()
+        val tx = supportFragmentManager.beginTransaction()
+            .replace(R.id.subscriptionsContainer, fragment, SubscriptionsFragment.TAG)
+        if (commitNow) tx.commitNow() else tx.commitAllowingStateLoss()
+        return fragment
+    }
+
     private fun showLibraryContent(animate: Boolean) {
+        ensureLibraryFragment(commitNow = true)
         val wasLibrary = isLibraryVisible
         isLibraryVisible = true
         isSubscriptionsVisible = false
@@ -1354,7 +1372,7 @@ class MainActivity :
             binding.offlineOverlay.root.isVisible = false
             binding.libraryContainer.alpha = 0f
             binding.libraryContainer.isVisible = true
-            binding.libraryContainer.animate().alpha(1f).setDuration(150L).start()
+            binding.libraryContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
         } else {
             binding.libraryContainer.alpha = 1f
             binding.libraryContainer.isVisible = true
@@ -1364,6 +1382,7 @@ class MainActivity :
     }
 
     private fun showSubscriptionsContent(animate: Boolean) {
+        val subsFragment = ensureSubscriptionsFragment(commitNow = true)
         val wasSubs = isSubscriptionsVisible
         isSubscriptionsVisible = true
         isLibraryVisible = false
@@ -1379,15 +1398,14 @@ class MainActivity :
             binding.offlineOverlay.root.isVisible = false
             binding.subscriptionsContainer.alpha = 0f
             binding.subscriptionsContainer.isVisible = true
-            binding.subscriptionsContainer.animate().alpha(1f).setDuration(150L).start()
+            binding.subscriptionsContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
         } else {
             binding.subscriptionsContainer.alpha = 1f
             binding.subscriptionsContainer.isVisible = true
             binding.swipeRefreshLayout.isVisible = false
             binding.offlineOverlay.root.isVisible = false
         }
-        (supportFragmentManager.findFragmentByTag(SubscriptionsFragment.TAG) as? SubscriptionsFragment)
-            ?.refreshIfNeeded()
+        subsFragment.refreshIfNeeded()
     }
 
     private fun showOfflineOverlay() {
@@ -1402,15 +1420,17 @@ class MainActivity :
         mainHandler.removeCallbacks(splashFallbackRunnable)
         binding.splashOverlay.root.animate()
             .alpha(0f)
-            .setDuration(220L)
+            .setDuration(140L)
+            .withLayer()
             .withEndAction {
                 if (!isFinishing && !isDestroyed) {
                     binding.splashOverlay.root.isVisible = false
-                    mainHandler.postDelayed({
+                    Looper.myQueue().addIdleHandler {
                         if (!isFinishing && !isDestroyed && ::watchMiniPlayerController.isInitialized) {
                             watchMiniPlayerController.prewarm()
                         }
-                    }, 300L)
+                        false
+                    }
                 }
             }
             .start()

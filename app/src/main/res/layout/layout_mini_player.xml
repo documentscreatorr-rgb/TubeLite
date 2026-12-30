@@ -19,7 +19,7 @@
         android:id="@+id/miniVideoContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/yt_bg"
+        android:background="@android:color/black"
         android:clipChildren="true"
         android:clipToOutline="true"
         android:clipToPadding="true">
@@ -35,7 +35,7 @@
                 android:id="@+id/watchWebView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/yt_bg"
+                android:background="@android:color/black"
                 android:transformPivotX="0dp"
                 android:transformPivotY="0dp" />
         </com.example.ui.player.ZoomableFrameLayout>
@@ -62,12 +62,12 @@
             android:focusable="true"
             android:visibility="gone" />
 
-        <!-- Auto-hiding translucent blue floating Mini-Player controls overlay -->
+        <!-- Auto-hiding clean dark scrim for floating Mini-Player controls -->
         <LinearLayout
             android:id="@+id/miniControlsOverlay"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#88071B3B"
+            android:background="#66000000"
             android:orientation="vertical"
             android:visibility="gone">
 
@@ -182,11 +182,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:layout_marginBottom="5dp"
-                android:background="#990D6EFD"
+                android:background="#99000000"
                 android:includeFontPadding="false"
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="2dp"
-                android:textColor="@android:color/white"
+                android:textColor="#FF60A5FA"
                 android:textSize="10sp"
                 android:textStyle="bold"
                 android:visibility="gone" />

@@ -910,7 +910,7 @@ class WatchMiniPlayerController(
         if (isWebViewAlive) return
         val webView = binding.watchWebView
         isWebViewAlive = true
-        webView.setBackgroundColor(ContextCompat.getColor(activity, R.color.yt_bg))
+        webView.setBackgroundColor(android.graphics.Color.BLACK)
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
         webView.overScrollMode = View.OVER_SCROLL_NEVER

@@ -75,19 +75,26 @@ class SubscriptionsFragment : Fragment(), ManageSubscriptionsBottomSheet.Host {
         avatarAdapter = ChannelAvatarAdapter { channel ->
             viewModel.selectChannel(channel.channelKey)
         }
-        binding.rvChannelAvatars.layoutManager =
-            LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
-        binding.rvChannelAvatars.itemAnimator = null
-        binding.rvChannelAvatars.adapter = avatarAdapter
+        binding.rvChannelAvatars.apply {
+            layoutManager = LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
+            setHasFixedSize(true)
+            setItemViewCacheSize(16)
+            itemAnimator = null
+            adapter = avatarAdapter
+        }
 
         videoAdapter = SubscriptionVideoAdapter(
             onVideoClick = { item -> host?.onOpenVideoFromSubscriptions(item.url) },
             onChannelClick = { item -> host?.onOpenChannelFromSubscriptions(item.channelUrl) },
             onMoreClick = { anchor, item -> showVideoMenu(anchor, item) }
         )
-        binding.rvSubscriptionVideos.layoutManager = LinearLayoutManager(requireContext())
-        binding.rvSubscriptionVideos.itemAnimator = null
-        binding.rvSubscriptionVideos.adapter = videoAdapter
+        binding.rvSubscriptionVideos.apply {
+            layoutManager = LinearLayoutManager(requireContext())
+            setHasFixedSize(true)
+            setItemViewCacheSize(16)
+            itemAnimator = null
+            adapter = videoAdapter
+        }
     }
 
     private fun setupControls() {
