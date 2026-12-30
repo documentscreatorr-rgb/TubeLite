@@ -206,8 +206,17 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("z-index: 9990 !important;"))
         assertTrue(watchScript.contains("z-index: 1 !important;"))
         assertTrue(watchScript.contains("z-index: 9999 !important;"))
+        assertTrue(watchScript.contains("z-index: auto !important;"))
         assertTrue(watchScript.contains("#player-control-overlay"))
+        assertTrue(watchScript.contains("position: fixed !important;"))
+        assertTrue(watchScript.contains("pointer-events: none !important;"))
         assertTrue(watchScript.contains("--yt-spec-brand-background-primary"))
         assertTrue(watchScript.contains("svg:not([data-tl-blue-done])"))
+
+        // SSR topbar suppression observes document with subtree: true and wakes landscape controls smoothly
+        assertTrue(watchDocStart.contains("docStartObs.observe(document, { childList: true, subtree: true });"))
+        val landscapeOn = engine.buildSetLandscapeWatchScript(true)
+        assertTrue(landscapeOn.contains("wakeLandscapeControlsOnce"))
+        assertTrue(landscapeOn.contains("wakeUpControls"))
     }
 }

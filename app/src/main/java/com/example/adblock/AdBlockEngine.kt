@@ -337,6 +337,11 @@ class AdBlockEngine(
 
           function injectEarlyBlueThemeCss() {
             try {
+              if (document.documentElement && document.documentElement.style &&
+                  document.documentElement.getAttribute('data-tubelite-landscape-watch') !== 'true') {
+                document.documentElement.style.setProperty('background-color', '$earlyDocBgHex', 'important');
+                document.documentElement.style.setProperty('color', '$earlyTextHex', 'important');
+              }
               const STYLE_DOCSTART_ID = 'tubelite-docstart-blue-css';
               let st = document.getElementById(STYLE_DOCSTART_ID);
               if (!st) {
@@ -411,11 +416,15 @@ class AdBlockEngine(
                 .ytSearchboxComponentInputBox,
                 .search-bar-container,
                 .searchbox-input-wrapper,
+                ytm-mobile-topbar-renderer > header,
+                .mobile-topbar-header-endpoint,
                 ytm-pivot-bar-renderer,
                 yt-page-navigation-progress,
+                yt-page-navigation-progress #progress,
                 ytm-navigation-progress-bar,
-                #progress,
+                ytm-navigation-progress-bar #progress,
                 #progress.yt-page-navigation-progress,
+                ytm-app > #progress,
                 ytm-smart-app-banner-renderer,
                 ytm-app-promo-banner-renderer,
                 .smart-app-banner,
@@ -426,6 +435,8 @@ class AdBlockEngine(
                 ::-webkit-scrollbar {
                   display: none !important;
                   visibility: hidden !important;
+                  position: fixed !important;
+                  top: -9999px !important;
                   height: 0 !important;
                   min-height: 0 !important;
                   max-height: 0 !important;
@@ -504,7 +515,11 @@ class AdBlockEngine(
                   docStartObs.disconnect();
                 }
               });
-              docStartObs.observe(document.documentElement || document, { childList: true, subtree: false });
+              try {
+                docStartObs.observe(document, { childList: true, subtree: true });
+              } catch (_) {
+                docStartObs.observe(document.documentElement || document, { childList: true, subtree: true });
+              }
               if (typeof document !== 'undefined' && document.addEventListener) {
                 document.addEventListener('DOMContentLoaded', function() {
                   injectEarlyBlueThemeCss();
@@ -520,7 +535,7 @@ class AdBlockEngine(
               }
               setTimeout(function() {
                 try { docStartObs.disconnect(); } catch (_) {}
-              }, 4000);
+              }, 4500);
             }
           } catch (_) {}
           if (typeof document !== 'undefined' && document.addEventListener) {
@@ -667,7 +682,7 @@ class AdBlockEngine(
                 const origMozCancelFs = Document.prototype.mozCancelFullScreen;
 
                 function emitFullscreenChange(targetEl) {
-                  setTimeout(function() {
+                  const fire = function() {
                     try {
                       document.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
                       document.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: true }));
@@ -677,15 +692,20 @@ class AdBlockEngine(
                       }
                       window.dispatchEvent(new Event('resize'));
                     } catch (_) {}
-                  }, 0);
+                  };
+                  setTimeout(fire, 0);
+                  setTimeout(function() {
+                    try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+                  }, 200);
                 }
 
                 window.__tlEnterSimulatedFullscreen = function(el) {
                   const fsTarget = (el && el.nodeType === 1)
-                    ? (el.tagName === 'VIDEO'
-                        ? (el.closest('#movie_player, .html5-video-player, #player-container-id, ytm-player') || el)
-                        : el)
-                    : (document.querySelector('#movie_player, .html5-video-player, #player-container-id') || document.documentElement);
+                    ? (el.closest('#player-container-id, .player-container') ||
+                       (el.tagName === 'VIDEO'
+                         ? (el.closest('#movie_player, .html5-video-player, ytm-player') || el)
+                         : el))
+                    : (document.querySelector('#player-container-id, .player-container, #movie_player, .html5-video-player') || document.documentElement);
                   window.__tlFakeFsEl = fsTarget;
                   try {
                     const bridge = window.TubeLiteBridge;
@@ -1456,17 +1476,23 @@ class AdBlockEngine(
             .ytSearchboxComponentInputBox,
             .search-bar-container,
             .searchbox-input-wrapper,
+            ytm-mobile-topbar-renderer > header,
+            .mobile-topbar-header-endpoint,
             ytm-app-promo-banner-renderer,
             yt-page-navigation-progress,
+            yt-page-navigation-progress #progress,
             ytm-navigation-progress-bar,
-            #progress,
+            ytm-navigation-progress-bar #progress,
             #progress.yt-page-navigation-progress,
+            ytm-app > #progress,
             .rich-grid-skeleton-header,
             .chip-bar-skeleton,
             .watch-skeleton-header,
             .search-results-skeleton {
               display: none !important;
               visibility: hidden !important;
+              position: fixed !important;
+              top: -9999px !important;
               height: 0 !important;
               min-height: 0 !important;
               max-height: 0 !important;
@@ -1552,8 +1578,9 @@ class AdBlockEngine(
               margin: 0 !important;
               padding: 0 !important;
               overflow: hidden !important;
-              background: #000000 !important;
-              z-index: 1 !important;
+              background: transparent !important;
+              background-color: transparent !important;
+              z-index: auto !important;
             }
             html[data-tubelite-landscape-watch="true"] .html5-video-container {
               position: absolute !important;
@@ -1578,26 +1605,40 @@ class AdBlockEngine(
               background: #000000 !important;
               z-index: 1 !important;
             }
-            html[data-tubelite-landscape-watch="true"] #player-control-overlay {
-              position: absolute !important;
+            html[data-tubelite-landscape-watch="true"] #player-control-overlay,
+            html[data-tubelite-landscape-watch="true"] yt-player-controls-overlay,
+            html[data-tubelite-landscape-watch="true"] ytm-player-controls-overlay,
+            html[data-tubelite-landscape-watch="true"] ytm-watch .player-controls-overlay,
+            html[data-tubelite-landscape-watch="true"] #player-container-id .player-controls-overlay {
+              position: fixed !important;
               inset: 0 !important;
-              width: 100% !important;
-              height: 100% !important;
+              top: 0 !important;
+              left: 0 !important;
+              right: 0 !important;
+              bottom: 0 !important;
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: 100vw !important;
+              max-height: 100vh !important;
               z-index: 9999 !important;
             }
             html[data-tubelite-landscape-watch="true"] ytm-custom-control,
-            html[data-tubelite-landscape-watch="true"] yt-player-controls-overlay,
-            html[data-tubelite-landscape-watch="true"] .player-controls-overlay,
+            html[data-tubelite-landscape-watch="true"] #player-control-container,
+            html[data-tubelite-landscape-watch="true"] .player-controls-content {
+              z-index: 9999 !important;
+            }
             html[data-tubelite-landscape-watch="true"] #movie_player .ytp-chrome-top,
             html[data-tubelite-landscape-watch="true"] #movie_player .ytp-chrome-bottom,
-            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-gradient-top,
-            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-gradient-bottom,
-            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-bezel,
             html[data-tubelite-landscape-watch="true"] .ytp-chrome-top,
             html[data-tubelite-landscape-watch="true"] .ytp-chrome-bottom {
               z-index: 9999 !important;
-              visibility: visible !important;
-              pointer-events: auto !important;
+            }
+            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-gradient-top,
+            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-gradient-bottom,
+            html[data-tubelite-landscape-watch="true"] #movie_player .ytp-bezel,
+            html[data-tubelite-landscape-watch="true"] .ytp-bezel {
+              z-index: 9998 !important;
+              pointer-events: none !important;
             }
             html[data-tubelite-landscape-watch="true"] c3-overlay,
             html[data-tubelite-landscape-watch="true"] bottom-sheet-container,
@@ -3442,12 +3483,15 @@ class AdBlockEngine(
                 }
               }
 
-              // Recolor red YouTube logo/nudge <img> or <canvas> elements (e.g. home search nudge icon)
-              const nudgeMedia = queryAllDeep(
+              // Recolor red YouTube logo/nudge <img> or <canvas> elements only when a nudge/logo candidate exists
+              const hasNudgeOrAsset = !!document.querySelector(
+                'ytm-feed-nudge-renderer, feed-nudge-view-model, .feed-nudge, ytm-empty-state-renderer, ytm-search-nudge-renderer, ytm-message-renderer, yt-animated-icon, img[src*="gstatic.com/youtube" i], img[src*="youtube.com/img" i], img[src*="youtube.com/yts" i]'
+              );
+              const nudgeMedia = hasNudgeOrAsset ? queryAllDeep(
                 document,
                 'ytm-feed-nudge-renderer img:not([data-tl-blue-img]), feed-nudge-view-model img:not([data-tl-blue-img]), .feed-nudge img:not([data-tl-blue-img]), ytm-empty-state-renderer img:not([data-tl-blue-img]), ytm-search-nudge-renderer img:not([data-tl-blue-img]), ytm-message-renderer img:not([data-tl-blue-img]), ytm-item-section-renderer img:not([data-tl-blue-img]), ytm-rich-section-renderer img:not([data-tl-blue-img]), [class*="nudge" i] img:not([data-tl-blue-img]), yt-icon img:not([data-tl-blue-img]), c3-icon img:not([data-tl-blue-img]), yt-animated-icon canvas:not([data-tl-blue-img]), [class*="nudge" i] canvas:not([data-tl-blue-img]), img[src*="gstatic.com/youtube" i]:not([data-tl-blue-img]), img[src*="youtube.com/img" i]:not([data-tl-blue-img]), img[src*="youtube.com/yts" i]:not([data-tl-blue-img]), img[src^="data:image/svg"]:not([data-tl-blue-img])',
                 false
-              );
+              ) : [];
               for (let i = 0; i < nudgeMedia.length; i++) {
                 const media = nudgeMedia[i];
                 if (!media.style) continue;
@@ -3472,10 +3516,8 @@ class AdBlockEngine(
               }
 
               // Handle any CSS background-image logo or inline red background inside nudges / player bars
-              const bgTargets = queryAllDeep(
-                document,
-                'ytm-feed-nudge-renderer [style]:not([data-tl-blue-bg]), feed-nudge-view-model [style]:not([data-tl-blue-bg]), [class*="nudge" i] [style]:not([data-tl-blue-bg]), .ytp-play-progress, .ytp-scrubber-button, .ytm-progress-bar-played, .progress-bar-played, .ytProgressBarLineProgressBarPlayed, .ytProgressBarPlayheadProgressBarPlayheadDot, .resume-playback-progress-bar',
-                false
+              const bgTargets = document.querySelectorAll(
+                'ytm-feed-nudge-renderer [style]:not([data-tl-blue-bg]), feed-nudge-view-model [style]:not([data-tl-blue-bg]), [class*="nudge" i] [style]:not([data-tl-blue-bg]), .ytp-play-progress:not([data-tl-blue-bg]), .ytp-scrubber-button:not([data-tl-blue-bg]), .ytm-progress-bar-played:not([data-tl-blue-bg]), .progress-bar-played:not([data-tl-blue-bg]), .ytProgressBarLineProgressBarPlayed:not([data-tl-blue-bg]), .ytProgressBarPlayheadProgressBarPlayheadDot:not([data-tl-blue-bg]), .resume-playback-progress-bar:not([data-tl-blue-bg])'
               );
               for (let i = 0; i < bgTargets.length; i++) {
                 const el = bgTargets[i];
@@ -3992,9 +4034,16 @@ class AdBlockEngine(
             return cls.includes('play-pause');
           }
 
+          let menuCheckTimers = [];
           function scheduleMenuStateChecks() {
+            for (let i = 0; i < menuCheckTimers.length; i++) {
+              clearTimeout(menuCheckTimers[i]);
+            }
+            menuCheckTimers = [];
             reportVideoMenuState();
-            [16, 50, 110, 220, 420, 750].forEach(ms => setTimeout(reportVideoMenuState, ms));
+            [25, 110, 280, 650].forEach(ms => {
+              menuCheckTimers.push(setTimeout(reportVideoMenuState, ms));
+            });
           }
 
           function handleMenuSurfaceTouchHint(e) {
@@ -4276,7 +4325,7 @@ class AdBlockEngine(
           }, 1300);
 
           window.__tubeliteSyncAll();
-          [60, 220, 600, 1400, 2600].forEach(ms => setTimeout(recolorYouTubeRedToBlue, ms));
+          [180, 650, 1800].forEach(ms => setTimeout(recolorYouTubeRedToBlue, ms));
           if (isDedicatedWatchPage()) {
             scheduleWatchKickstarts();
           }
@@ -4548,7 +4597,28 @@ class AdBlockEngine(
           } else {
             root.removeAttribute('data-tubelite-landscape-watch');
           }
+          function wakeLandscapeControlsOnce() {
+            try {
+              const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+              if (p && typeof p.wakeUpControls === 'function') p.wakeUpControls();
+              const overlay = document.querySelector('#player-control-overlay, ytm-custom-control, .player-controls-overlay, #movie_player');
+              if (overlay && typeof overlay.dispatchEvent === 'function') {
+                overlay.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true }));
+              }
+            } catch (_) {}
+          }
           try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+          if ($flag) {
+            wakeLandscapeControlsOnce();
+            setTimeout(function() {
+              try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+              wakeLandscapeControlsOnce();
+            }, 200);
+          } else {
+            setTimeout(function() {
+              try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+            }, 200);
+          }
         })();
         """.trimIndent()
     }

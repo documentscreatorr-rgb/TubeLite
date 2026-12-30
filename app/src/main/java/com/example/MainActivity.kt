@@ -1294,8 +1294,12 @@ class MainActivity :
 
     private fun updateTopHeaderForUrl(url: String?) {
         if (!::binding.isInitialized) return
-        if (isFullscreen || isLandscapeWatch || isInPipModeSafe()) {
+        if (isFullscreen || isInPipModeSafe()) {
             binding.topHeaderBar.visibility = View.GONE
+            return
+        }
+        if (isLandscapeWatch) {
+            binding.topHeaderBar.visibility = View.INVISIBLE
             return
         }
         if (isLibraryVisible || isSubscriptionsVisible) {
@@ -1393,9 +1397,6 @@ class MainActivity :
     }
 
     private fun showWebViewContent(animate: Boolean) {
-        val wasOverlay = isLibraryVisible || isSubscriptionsVisible
-        val wasLibrary = isLibraryVisible
-        val wasSubs = isSubscriptionsVisible
         isLibraryVisible = false
         isSubscriptionsVisible = false
         binding.swipeRefreshLayout.isEnabled =
@@ -1407,36 +1408,10 @@ class MainActivity :
 
         binding.libraryContainer.animate().cancel()
         binding.subscriptionsContainer.animate().cancel()
-
-        if (animate && wasOverlay) {
-            if (wasLibrary) {
-                binding.libraryContainer.animate().alpha(0f).setDuration(95L).withEndAction {
-                    if (!isLibraryVisible) {
-                        binding.libraryContainer.isVisible = false
-                        binding.libraryContainer.alpha = 1f
-                    }
-                }.start()
-            } else {
-                binding.libraryContainer.isVisible = false
-                binding.libraryContainer.alpha = 1f
-            }
-            if (wasSubs) {
-                binding.subscriptionsContainer.animate().alpha(0f).setDuration(95L).withEndAction {
-                    if (!isSubscriptionsVisible) {
-                        binding.subscriptionsContainer.isVisible = false
-                        binding.subscriptionsContainer.alpha = 1f
-                    }
-                }.start()
-            } else {
-                binding.subscriptionsContainer.isVisible = false
-                binding.subscriptionsContainer.alpha = 1f
-            }
-        } else {
-            binding.libraryContainer.isVisible = false
-            binding.libraryContainer.alpha = 1f
-            binding.subscriptionsContainer.isVisible = false
-            binding.subscriptionsContainer.alpha = 1f
-        }
+        binding.libraryContainer.isVisible = false
+        binding.libraryContainer.alpha = 1f
+        binding.subscriptionsContainer.isVisible = false
+        binding.subscriptionsContainer.alpha = 1f
         updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
     }
 
@@ -1462,7 +1437,6 @@ class MainActivity :
 
     private fun showLibraryContent(animate: Boolean) {
         ensureLibraryFragment(commitNow = true)
-        val wasLibrary = isLibraryVisible
         isLibraryVisible = true
         isSubscriptionsVisible = false
         updateLandscapeWatchState()
@@ -1479,19 +1453,12 @@ class MainActivity :
         binding.offlineOverlay.root.isVisible = false
 
         binding.libraryContainer.animate().cancel()
-        if (animate && !wasLibrary) {
-            binding.libraryContainer.alpha = 0f
-            binding.libraryContainer.isVisible = true
-            binding.libraryContainer.animate().alpha(1f).setDuration(95L).start()
-        } else {
-            binding.libraryContainer.alpha = 1f
-            binding.libraryContainer.isVisible = true
-        }
+        binding.libraryContainer.alpha = 1f
+        binding.libraryContainer.isVisible = true
     }
 
     private fun showSubscriptionsContent(animate: Boolean) {
         val subsFragment = ensureSubscriptionsFragment(commitNow = true)
-        val wasSubs = isSubscriptionsVisible
         isSubscriptionsVisible = true
         isLibraryVisible = false
         updateLandscapeWatchState()
@@ -1508,14 +1475,8 @@ class MainActivity :
         binding.offlineOverlay.root.isVisible = false
 
         binding.subscriptionsContainer.animate().cancel()
-        if (animate && !wasSubs) {
-            binding.subscriptionsContainer.alpha = 0f
-            binding.subscriptionsContainer.isVisible = true
-            binding.subscriptionsContainer.animate().alpha(1f).setDuration(95L).start()
-        } else {
-            binding.subscriptionsContainer.alpha = 1f
-            binding.subscriptionsContainer.isVisible = true
-        }
+        binding.subscriptionsContainer.alpha = 1f
+        binding.subscriptionsContainer.isVisible = true
         subsFragment.refreshIfNeeded()
     }
 
@@ -1647,7 +1608,7 @@ class MainActivity :
             isLandscapeWatch = next
             val controller = WindowCompat.getInsetsController(window, binding.rootContainer)
             if (next) {
-                binding.topHeaderBar.isVisible = false
+                binding.topHeaderBar.visibility = View.INVISIBLE
                 binding.bottomNavigation.isVisible = false
                 binding.navDivider.isVisible = false
                 binding.incognitoBanner.isVisible = false

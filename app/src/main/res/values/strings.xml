@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">TubeLite</string>
-    <string name="splash_tagline">Ad-free • No sign-in</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_home">Home</string>

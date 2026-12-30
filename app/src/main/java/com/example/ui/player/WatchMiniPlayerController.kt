@@ -134,6 +134,7 @@ class WatchMiniPlayerController(
     private var isSnappedLeft = false
     private var isMuted = false
     private var isBuffering = false
+    private var hasVideoFrameReady = false
     private var controlsVisible = false
     private var userPaused = false
 
@@ -263,6 +264,7 @@ class WatchMiniPlayerController(
         userPaused = false
         isMuted = false
         isBuffering = true
+        hasVideoFrameReady = false
         isPlaying = true
         host.onWatchVideoMenuOpenChanged(false)
         binding.miniPlayerProgress.progress = 0
@@ -284,6 +286,7 @@ class WatchMiniPlayerController(
                 WatchPlayerState.HIDDEN -> {
                     state = WatchPlayerState.EXPANDED
                     applyExpandedCardLayout(clearTransform = true)
+                    updateBufferingUi()
                     binding.miniPlayerCard.animate().cancel()
                     binding.miniPlayerCard.scaleX = 1f
                     binding.miniPlayerCard.scaleY = 1f
@@ -298,6 +301,7 @@ class WatchMiniPlayerController(
                 }
                 WatchPlayerState.EXPANDED -> {
                     applyExpandedCardLayout(clearTransform = true)
+                    updateBufferingUi()
                     safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(false))
                     safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
                     safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(host.isLandscapeWatchActive()))
@@ -545,6 +549,7 @@ class WatchMiniPlayerController(
         state = WatchPlayerState.HIDDEN
         isPlaying = false
         isBuffering = false
+        hasVideoFrameReady = false
         isMuted = false
         controlsVisible = false
         userPaused = false
@@ -692,6 +697,13 @@ class WatchMiniPlayerController(
             restoreWebViewMatchParent()
             val landscapeWatch = host.isLandscapeWatchActive()
             safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(landscapeWatch))
+            if (landscapeWatch) {
+                binding.miniPlayerCard.postDelayed({
+                    if (state == WatchPlayerState.EXPANDED && host.isLandscapeWatchActive() && isWebViewAlive) {
+                        safeEvalJs("try{window.dispatchEvent(new Event('resize'));}catch(_){}")
+                    }
+                }, 220L)
+            }
         } else if (state == WatchPlayerState.MINI && morphAnimator == null) {
             binding.miniPlayerCard.post {
                 if (state == WatchPlayerState.MINI) {
@@ -1062,7 +1074,9 @@ class WatchMiniPlayerController(
                         lastAutoResumedVideoId = null
                         userPaused = false
                         isBuffering = true
+                        hasVideoFrameReady = false
                         updatePlayPauseUi(true)
+                        updateBufferingUi()
                     }
                     activeVideoId = nextId
                     activeVideoUrl = normalized
@@ -1269,7 +1283,7 @@ class WatchMiniPlayerController(
         val card = binding.miniPlayerCard
         card.radius = 0f
         card.strokeWidth = 0
-        card.cardElevation = 8f * density
+        card.cardElevation = 16f * density
         if (clearTransform) {
             card.translationX = 0f
             card.translationY = 0f
@@ -1292,7 +1306,7 @@ class WatchMiniPlayerController(
         binding.miniTouchOverlay.isVisible = false
         binding.miniControlsOverlay.isVisible = false
         binding.miniPlayerProgress.isVisible = false
-        binding.miniBufferingSpinner.isVisible = false
+        updateBufferingUi()
     }
 
     private fun applyMiniCardRestLayout() {
@@ -1588,10 +1602,11 @@ class WatchMiniPlayerController(
     }
 
     private fun updateBufferingUi() {
-        binding.miniBufferingSpinner.isVisible =
-            (state == WatchPlayerState.MINI || state == WatchPlayerState.PIP) &&
-                isBuffering &&
-                !controlsVisible
+        val showMiniOrPip = (state == WatchPlayerState.MINI || state == WatchPlayerState.PIP) &&
+            isBuffering &&
+            !controlsVisible
+        val showInitialExpand = state == WatchPlayerState.EXPANDED && isBuffering && !hasVideoFrameReady
+        binding.miniBufferingSpinner.isVisible = showMiniOrPip || showInitialExpand
     }
 
     private fun updateTimeUi() {
@@ -1699,7 +1714,9 @@ class WatchMiniPlayerController(
                 lastAutoResumedVideoId = null
                 userPaused = false
                 isBuffering = true
+                hasVideoFrameReady = false
                 updatePlayPauseUi(true)
+                updateBufferingUi()
             }
             if (newId != null && newId != lastAutoResumedVideoId) {
                 maybeAutoResumeVideo(normalized)
@@ -1749,6 +1766,10 @@ class WatchMiniPlayerController(
         if (!isActive) return
         if (android.os.SystemClock.uptimeMillis() < ignoreProgressUntilMs) return
         currentTimeSec = positionSec.coerceAtLeast(0)
+        if (currentTimeSec > 0 && !hasVideoFrameReady) {
+            hasVideoFrameReady = true
+            updateBufferingUi()
+        }
         if (durationSec > 0) {
             this.durationSec = durationSec
             val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
@@ -1787,6 +1808,7 @@ class WatchMiniPlayerController(
     }
 
     override fun onVideoReady() {
+        hasVideoFrameReady = true
         isBuffering = false
         updateBufferingUi()
     }
