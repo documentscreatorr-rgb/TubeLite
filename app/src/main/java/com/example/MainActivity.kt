@@ -335,7 +335,7 @@ class MainActivity :
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
         webView.overScrollMode = View.OVER_SCROLL_NEVER
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.setLayerType(View.LAYER_TYPE_NONE, null)
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -1325,7 +1325,7 @@ class MainActivity :
             val targetView = if (hasMainFrameError) binding.offlineOverlay.root else binding.swipeRefreshLayout
             targetView.alpha = 0f
             targetView.isVisible = true
-            targetView.animate().alpha(1f).setDuration(130L).withLayer().start()
+            targetView.animate().alpha(1f).setDuration(130L).start()
         } else {
             binding.libraryContainer.isVisible = false
             binding.subscriptionsContainer.isVisible = false
@@ -1372,7 +1372,7 @@ class MainActivity :
             binding.offlineOverlay.root.isVisible = false
             binding.libraryContainer.alpha = 0f
             binding.libraryContainer.isVisible = true
-            binding.libraryContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
+            binding.libraryContainer.animate().alpha(1f).setDuration(130L).start()
         } else {
             binding.libraryContainer.alpha = 1f
             binding.libraryContainer.isVisible = true
@@ -1398,7 +1398,7 @@ class MainActivity :
             binding.offlineOverlay.root.isVisible = false
             binding.subscriptionsContainer.alpha = 0f
             binding.subscriptionsContainer.isVisible = true
-            binding.subscriptionsContainer.animate().alpha(1f).setDuration(130L).withLayer().start()
+            binding.subscriptionsContainer.animate().alpha(1f).setDuration(130L).start()
         } else {
             binding.subscriptionsContainer.alpha = 1f
             binding.subscriptionsContainer.isVisible = true
@@ -1421,7 +1421,6 @@ class MainActivity :
         binding.splashOverlay.root.animate()
             .alpha(0f)
             .setDuration(140L)
-            .withLayer()
             .withEndAction {
                 if (!isFinishing && !isDestroyed) {
                     binding.splashOverlay.root.isVisible = false
