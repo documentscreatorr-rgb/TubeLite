@@ -253,11 +253,18 @@ class AdBlockEngine(
     fun buildDocumentStartAdBlockScript(
         initialAdBlockEnabled: Boolean,
         isWatchContainer: Boolean = false,
-        initialPlaybackInFeeds: Boolean = true
+        initialPlaybackInFeeds: Boolean = true,
+        isDarkTheme: Boolean = false
     ): String {
         val defaultFlag = if (initialAdBlockEnabled) "true" else "false"
         val watchFlag = if (isWatchContainer) "true" else "false"
         val defaultFeedAutoplayFlag = if (initialPlaybackInFeeds) "true" else "false"
+        val earlyBgHex = if (isDarkTheme) "#0B1F42" else "#E4EEFF"
+        val earlySurfaceHex = if (isDarkTheme) "#122C59" else "#EDF4FF"
+        val earlyElevatedHex = if (isDarkTheme) "#18376E" else "#DCEBFF"
+        val earlyTextHex = if (isDarkTheme) "#F0F6FF" else "#0B1930"
+        val earlySubTextHex = if (isDarkTheme) "#A8C3EA" else "#445D85"
+        val earlyChipBg = if (isDarkTheme) "rgba(59, 130, 246, 0.24)" else "rgba(13, 110, 253, 0.13)"
         return """
         (function() {
           if (window.__tubeliteDocStartInstalled) return;
@@ -327,11 +334,39 @@ class AdBlockEngine(
               const st = document.createElement('style');
               st.id = 'tubelite-docstart-blue-css';
               st.textContent = `
-                :root, html, body, ytm-app, #movie_player {
+                :root, html, body, ytm-app {
+                  --yt-spec-base-background: $earlyBgHex !important;
+                  --yt-spec-raised-background: $earlySurfaceHex !important;
+                  --yt-spec-menu-background: $earlyElevatedHex !important;
+                  --yt-spec-general-background-a: $earlySurfaceHex !important;
+                  --yt-spec-general-background-b: $earlyBgHex !important;
+                  --yt-spec-general-background-c: $earlyElevatedHex !important;
+                  --yt-spec-badge-chip-background: $earlyChipBg !important;
+                  --yt-spec-text-primary: $earlyTextHex !important;
+                  --yt-spec-text-secondary: $earlySubTextHex !important;
                   --yt-spec-static-brand-red: #0D6EFD !important;
                   --yt-spec-brand-icon-active: #0D6EFD !important;
                   --yt-spec-red-indicator: #0D6EFD !important;
                   --yt-spec-themed-blue: #0D6EFD !important;
+                }
+                html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]),
+                html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]) body,
+                ytm-app, #app, .page-container, ytm-browse, ytm-search, ytm-watch,
+                ytm-single-column-browse-results-renderer, ytm-single-column-watch-next-results-renderer,
+                ytm-section-list-renderer, ytm-item-section-renderer, ytm-rich-grid-renderer,
+                ytm-feed-filter-chip-bar-renderer, .chip-bar-container, .feed-filter-chip-bar-container,
+                ytm-watch-metadata, ytm-slim-video-metadata-section-renderer, #below, .watch-below-the-player {
+                  background-color: $earlyBgHex !important;
+                  color: $earlyTextHex !important;
+                }
+                ytm-feed-nudge-renderer, feed-nudge-view-model, .feed-nudge, ytm-empty-state-renderer,
+                ytm-search-nudge-renderer, ytm-comments-entry-point-header-renderer {
+                  background-color: $earlySurfaceHex !important;
+                  color: $earlyTextHex !important;
+                }
+                #player-container-id, .player-container, #player, #movie_player, .html5-video-player, ytm-player {
+                  --yt-spec-base-background: #000000 !important;
+                  background-color: #000000 !important;
                 }
                 svg [fill="#ff0000" i], svg [fill="#f00" i], svg [fill="#ff0033" i], svg [fill="#f03" i],
                 svg [fill="#cc0000" i], svg [fill="#e62117" i], svg [fill="red" i],
@@ -340,7 +375,8 @@ class AdBlockEngine(
                   fill: #0D6EFD !important;
                   background-color: #0D6EFD !important;
                 }
-                #movie_player video, ytm-player video, .html5-video-player video {
+                #movie_player .html5-video-container, #movie_player video, ytm-player video, .html5-video-player video,
+                ytm-custom-control, .player-controls-overlay {
                   filter: none !important;
                   background: transparent !important;
                 }
@@ -786,8 +822,14 @@ class AdBlockEngine(
         val captionsJsFlag = if (settings.autoCaptionsEnabled) "true" else "false"
         val watchContainerFlag = if (isWatchWebView) "true" else "false"
         val defaultSpeed = settings.defaultPlaybackSpeed.coerceIn(0.25f, 2.0f)
-        val bgHex = if (isDarkTheme) "#0F0F0F" else "#FFFFFF"
-        val textHex = if (isDarkTheme) "#F1F1F1" else "#0F0F0F"
+        val bgHex = if (isDarkTheme) "#0B1F42" else "#E4EEFF"
+        val surfaceHex = if (isDarkTheme) "#122C59" else "#EDF4FF"
+        val elevatedHex = if (isDarkTheme) "#18376E" else "#DCEBFF"
+        val chipBg = if (isDarkTheme) "rgba(59, 130, 246, 0.24)" else "rgba(13, 110, 253, 0.13)"
+        val chipSelectedBg = if (isDarkTheme) "#2584FF" else "#0D6EFD"
+        val borderColor = if (isDarkTheme) "rgba(96, 165, 250, 0.26)" else "rgba(13, 110, 253, 0.20)"
+        val textHex = if (isDarkTheme) "#F0F6FF" else "#0B1930"
+        val subTextHex = if (isDarkTheme) "#A8C3EA" else "#445D85"
 
         return """
         (function() {
@@ -814,10 +856,15 @@ class AdBlockEngine(
 
           const STYLE_ID = 'tubelite-injected-style';
           const css = `
-            /* Smooth scrolling, zero tap highlight flash, and zero 300ms click delay */
-            html, body {
+            /* Smooth scrolling, zero tap highlight flash, zero 300ms click delay, and cohesive blueish canvas */
+            html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]),
+            html:not([data-tubelite-mini-watch="true"]):not([data-tubelite-pip="true"]):not([data-tubelite-landscape-watch="true"]) body {
               background-color: $bgHex !important;
               color: $textHex !important;
+              -webkit-tap-highlight-color: transparent;
+              overscroll-behavior-y: contain;
+            }
+            html, body {
               -webkit-tap-highlight-color: transparent;
               overscroll-behavior-y: contain;
             }
@@ -1188,20 +1235,36 @@ class AdBlockEngine(
             html[data-tubelite-landscape-watch="true"] yt-bottom-sheet-layout,
             html[data-tubelite-landscape-watch="true"] yt-sheet-view-model,
             html[data-tubelite-landscape-watch="true"] yt-bottom-sheet-view-model,
+            html[data-tubelite-landscape-watch="true"] yt-contextual-sheet-layout,
+            html[data-tubelite-landscape-watch="true"] ytm-dialog-container,
+            html[data-tubelite-landscape-watch="true"] yt-dialog-view-model,
+            html[data-tubelite-landscape-watch="true"] tp-yt-iron-dropdown,
+            html[data-tubelite-landscape-watch="true"] tp-yt-paper-dialog,
+            html[data-tubelite-landscape-watch="true"] ytm-menu-popup-renderer,
+            html[data-tubelite-landscape-watch="true"] ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"],
             html[data-tubelite-landscape-watch="true"] .ytp-popup,
             html[data-tubelite-landscape-watch="true"] .ytp-settings-menu {
               z-index: 10005 !important;
+              pointer-events: auto !important;
             }
             html[data-tubelite-landscape-watch="true"] .bottom-sheet-layout-content-wrapper,
             html[data-tubelite-landscape-watch="true"] .ytm-bottom-sheet-layout,
             html[data-tubelite-landscape-watch="true"] .yt-spec-bottom-sheet-layout,
             html[data-tubelite-landscape-watch="true"] ytm-bottom-sheet-list-renderer,
+            html[data-tubelite-landscape-watch="true"] yt-contextual-sheet-layout,
+            html[data-tubelite-landscape-watch="true"] yt-sheet-view-model,
+            html[data-tubelite-landscape-watch="true"] yt-bottom-sheet-view-model,
+            html[data-tubelite-landscape-watch="true"] yt-list-view-model,
             html[data-tubelite-landscape-watch="true"] .menu-content,
             html[data-tubelite-landscape-watch="true"] .bottom-sheet-media-menu,
+            html[data-tubelite-landscape-watch="true"] .dialog-container,
             html[data-tubelite-landscape-watch="true"] .ytp-panel-menu,
+            html[data-tubelite-landscape-watch="true"] .ytp-settings-menu,
             html[data-tubelite-landscape-watch="true"] [role="dialog"],
-            html[data-tubelite-landscape-watch="true"] [role="menu"] {
+            html[data-tubelite-landscape-watch="true"] [role="menu"],
+            html[data-tubelite-landscape-watch="true"] [role="listbox"] {
               touch-action: pan-y !important;
+              overflow-y: auto !important;
               overscroll-behavior: contain !important;
               -webkit-overflow-scrolling: touch !important;
             }
@@ -1253,17 +1316,110 @@ class AdBlockEngine(
               visibility: visible !important;
             }
 
-            /* TubeLite Blue YouTube Web & Player Accent Theme (zero shadow tint over video) */
+            /* TubeLite Blue YouTube Web & Player Accent Theme (blueish feed/pages/sheets, pure black video player) */
             :root,
             html,
             body,
-            ytm-app,
-            #movie_player {
+            ytm-app {
+              --yt-spec-base-background: $bgHex !important;
+              --yt-spec-raised-background: $surfaceHex !important;
+              --yt-spec-menu-background: $elevatedHex !important;
+              --yt-spec-general-background-a: $surfaceHex !important;
+              --yt-spec-general-background-b: $bgHex !important;
+              --yt-spec-general-background-c: $elevatedHex !important;
+              --yt-spec-badge-chip-background: $chipBg !important;
+              --yt-spec-button-chip-background-hover: $chipBg !important;
+              --yt-spec-10-percent-layer: $borderColor !important;
+              --yt-spec-text-primary: $textHex !important;
+              --yt-spec-text-secondary: $subTextHex !important;
               --yt-spec-static-brand-red: #0D6EFD !important;
               --yt-spec-brand-icon-active: #0D6EFD !important;
               --yt-spec-red-indicator: #0D6EFD !important;
               --yt-spec-themed-blue: #0D6EFD !important;
               --yt-live-chat-sponsor-color: #0D6EFD !important;
+            }
+
+            ytm-app,
+            #app,
+            .page-container,
+            ytm-browse,
+            ytm-search,
+            ytm-watch,
+            ytm-single-column-browse-results-renderer,
+            ytm-single-column-watch-next-results-renderer,
+            ytm-section-list-renderer,
+            ytm-item-section-renderer,
+            ytm-rich-grid-renderer,
+            ytm-feed-filter-chip-bar-renderer,
+            .chip-bar-container,
+            .feed-filter-chip-bar-container,
+            ytm-watch-metadata,
+            ytm-slim-video-metadata-section-renderer,
+            ytm-slim-video-information-renderer,
+            ytm-slim-owner-renderer,
+            ytm-related-chip-cloud-renderer,
+            #below,
+            .watch-below-the-player {
+              background-color: $bgHex !important;
+              color: $textHex !important;
+            }
+
+            ytm-feed-nudge-renderer,
+            feed-nudge-view-model,
+            .feed-nudge,
+            ytm-empty-state-renderer,
+            ytm-search-nudge-renderer,
+            ytm-comments-entry-point-header-renderer,
+            ytm-engagement-panel-section-list-renderer,
+            ytm-playlist-panel-renderer,
+            ytm-menu-popup-renderer,
+            ytm-bottom-sheet-renderer,
+            yt-bottom-sheet-layout,
+            yt-sheet-view-model,
+            yt-bottom-sheet-view-model,
+            yt-contextual-sheet-layout,
+            ytm-dialog-container,
+            ytm-dialog,
+            .dialog-container,
+            tp-yt-paper-dialog {
+              background-color: $surfaceHex !important;
+              color: $textHex !important;
+            }
+
+            ytm-feed-nudge-renderer .feed-nudge-wrapper,
+            feed-nudge-view-model > div,
+            ytm-comments-entry-point-header-renderer .comments-entry-point-teaser,
+            ytm-playlist-panel-renderer .header {
+              background-color: $elevatedHex !important;
+              border: 1px solid $borderColor !important;
+              border-radius: 14px !important;
+            }
+
+            ytm-chip-cloud-chip-renderer,
+            yt-chip-cloud-chip-renderer,
+            chip-view-model {
+              --yt-spec-badge-chip-background: $chipBg !important;
+            }
+            ytm-chip-cloud-chip-renderer[chip-style="STYLE_HOME_FILTER_ACTIVE"],
+            ytm-chip-cloud-chip-renderer[selected] {
+              background-color: $chipSelectedBg !important;
+              color: #FFFFFF !important;
+            }
+
+            /* Video player strictly excluded from blueish background — keep pure black canvas & zero tint */
+            #player-container-id,
+            .player-container,
+            #player,
+            #movie_player,
+            .html5-video-player,
+            ytm-player,
+            ytm-player-microformat-renderer {
+              --yt-spec-base-background: #000000 !important;
+              --yt-spec-static-brand-red: #0D6EFD !important;
+              --yt-spec-brand-icon-active: #0D6EFD !important;
+              --yt-spec-red-indicator: #0D6EFD !important;
+              --yt-spec-themed-blue: #0D6EFD !important;
+              background-color: #000000 !important;
             }
 
             #movie_player,
@@ -1274,6 +1430,12 @@ class AdBlockEngine(
               filter: none !important;
             }
 
+            #movie_player .html5-video-container,
+            #movie_player video,
+            ytm-player video,
+            .html5-video-player video,
+            ytm-custom-control,
+            .player-controls-overlay,
             ytm-custom-control .player-controls-background,
             .player-controls-background-container,
             #movie_player .ytp-gradient-bottom,
@@ -1871,7 +2033,7 @@ class AdBlockEngine(
             return { title: title.trim(), channel: channel };
           }
 
-          const SHADOW_HOST_HINT = 'yt-icon, yt-animated-icon, yt-spec-button-shape-next, ytm-feed-nudge-renderer, feed-nudge-view-model, ytm-empty-state-renderer, ytm-search-nudge-renderer, yt-player-controls-overlay, ytm-bottom-sheet-renderer, yt-sheet-view-model, yt-bottom-sheet-view-model, ytm-popup-container, tp-yt-paper-dialog';
+          const SHADOW_HOST_HINT = 'yt-icon, yt-animated-icon, yt-spec-button-shape-next, ytm-feed-nudge-renderer, feed-nudge-view-model, ytm-empty-state-renderer, ytm-search-nudge-renderer, yt-player-controls-overlay, bottom-sheet-container, ytm-bottom-sheet-renderer, ytm-bottom-sheet-list-renderer, yt-sheet-view-model, yt-bottom-sheet-view-model, yt-contextual-sheet-layout, ytm-popup-container, ytm-menu-popup-renderer, ytm-dialog, ytm-dialog-container, yt-dialog-view-model, tp-yt-paper-dialog, tp-yt-iron-dropdown, c3-overlay, #movie_player, ytm-watch';
 
           function queryAllDeep(rootNode, selector, fullScan) {
             const results = [];
@@ -2584,6 +2746,7 @@ class AdBlockEngine(
 
           const VIDEO_MENU_OPEN_SELECTOR = [
             'bottom-sheet-container:not(:empty) > *',
+            'bottom-sheet-container > *',
             '.bottom-sheet-container',
             '.ytm-bottom-sheet-container',
             '.bottom-sheet-layout-content-wrapper',
@@ -2596,27 +2759,84 @@ class AdBlockEngine(
             'yt-bottom-sheet-layout',
             'yt-sheet-view-model',
             'yt-bottom-sheet-view-model',
+            'yt-contextual-sheet-layout',
+            'yt-list-view-model',
+            'yt-list-item-view-model',
             'ytm-list-item-view-model',
+            'ytm-menu-item',
+            'ytm-menu-service-item-renderer',
+            'ytm-menu-navigation-item-renderer',
+            'ytm-multi-page-menu-renderer',
+            'ytm-setting-category-collection-renderer',
+            'ytm-setting-single-option-menu-renderer',
+            'ytm-setting-read-only-item-renderer',
+            'button.menu-item-button',
             'ytm-select',
             'ytm-option-list-renderer',
             'ytm-popup-container > *:not(style):not(script):not(tp-yt-paper-toast):not(yt-notification-action-renderer)',
             'tp-yt-paper-dialog[opened]',
+            'tp-yt-iron-dropdown:not([aria-hidden="true"])',
+            'ytm-dialog',
             'ytm-dialog-container:not(:empty)',
             'yt-dialog-view-model',
+            '.dialog-container',
+            '.yt-dialog',
             'dialog[open]',
             '.ytp-settings-menu',
             '.ytp-popup',
             '.ytp-panel-menu',
+            '[class*="settings-menu" i]',
+            '[class*="player-settings" i]',
             'ytm-menu-popup-renderer',
             'ytm-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]',
             '[role="dialog"]',
             '[role="menu"]',
             '[role="listbox"]',
             'button.ytp-settings-button[aria-expanded="true"]',
+            'button.player-settings-icon[aria-expanded="true"]',
             '[aria-label*="Settings" i][aria-expanded="true"]'
           ].join(',');
 
-          const VIDEO_OVERLAY_BACKDROP_SELECTOR = 'c3-overlay, .bottom-sheet-overlay, .bottom-sheet-container-background, tp-yt-iron-overlay-backdrop';
+          const VIDEO_OVERLAY_BACKDROP_SELECTOR = 'c3-overlay, .cbox, .bottom-sheet-overlay, .bottom-sheet-container-background, .dialog-backdrop, .scrim, tp-yt-iron-overlay-backdrop';
+
+          function isMenuBoxVisible(el, vw, vh) {
+            if (!el || !el.isConnected) return false;
+            if (el.hasAttribute('hidden') || (el.closest && el.closest('[hidden]'))) return false;
+            const st = window.getComputedStyle(el);
+            if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) {
+              return false;
+            }
+            if (st.display === 'contents') {
+              const children = el.children;
+              for (let c = 0; c < children.length; c++) {
+                if (isMenuBoxVisible(children[c], vw, vh)) return true;
+              }
+              return false;
+            }
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 20 && rect.height > 20 &&
+                rect.bottom > 4 && rect.top < (vh - 4) &&
+                rect.right > 4 && rect.left < (vw - 4)) {
+              return true;
+            }
+            // Wrapper elements with position:fixed children sometimes have 0px height on host
+            if (el.children && el.children.length > 0 && el.children.length <= 6) {
+              for (let c = 0; c < el.children.length; c++) {
+                const ch = el.children[c];
+                if (ch.hasAttribute && ch.hasAttribute('hidden')) continue;
+                const cr = ch.getBoundingClientRect();
+                if (cr.width > 20 && cr.height > 20 &&
+                    cr.bottom > 4 && cr.top < (vh - 4) &&
+                    cr.right > 4 && cr.left < (vw - 4)) {
+                  const cst = window.getComputedStyle(ch);
+                  if (cst && cst.display !== 'none' && cst.visibility !== 'hidden' && parseFloat(cst.opacity || '1') >= 0.05) {
+                    return true;
+                  }
+                }
+              }
+            }
+            return false;
+          }
 
           function hasVisibleMenuElement(nodes) {
             const vw = window.innerWidth || 1080;
@@ -2624,22 +2844,50 @@ class AdBlockEngine(
             for (let i = 0; i < nodes.length; i++) {
               const el = nodes[i];
               if (!el || !el.isConnected) continue;
-              if (el.closest && el.closest('[hidden], [aria-hidden="true"]')) continue;
-              const st = window.getComputedStyle(el);
-              if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) continue;
-              const rect = el.getBoundingClientRect();
-              if (rect.width > 20 && rect.height > 20 &&
-                  rect.bottom > 4 && rect.top < (vh - 4) &&
-                  rect.right > 4 && rect.left < (vw - 4)) {
+              if (el.getAttribute && el.getAttribute('aria-hidden') === 'true') continue;
+              if (isMenuBoxVisible(el, vw, vh)) return true;
+            }
+            return false;
+          }
+
+          function isElementInsideMenuSurface(startNode) {
+            if (!startNode || startNode.nodeType !== 1) return false;
+            try {
+              if (startNode.closest && startNode.closest(VIDEO_MENU_OPEN_SELECTOR)) {
                 return true;
               }
-            }
+              let curr = startNode;
+              for (let d = 0; d < 10 && curr && curr !== document.body && curr !== document.documentElement; d++) {
+                if (curr.matches && curr.matches(VIDEO_MENU_OPEN_SELECTOR)) return true;
+                const id = (curr.id || '').toLowerCase();
+                const tag = (curr.tagName || '').toLowerCase();
+                if (id === 'movie_player' || tag === 'video' || tag === 'ytm-custom-control') {
+                  break;
+                }
+                const st = window.getComputedStyle ? window.getComputedStyle(curr) : null;
+                if (st) {
+                  const ov = st.overflowY;
+                  if ((ov === 'auto' || ov === 'scroll') && curr.scrollHeight > curr.clientHeight + 8) {
+                    return true;
+                  }
+                  if (st.position === 'fixed' && !curr.closest('#player-container-id, .player-container')) {
+                    const r = curr.getBoundingClientRect();
+                    if (r.width >= 100 && r.height >= 60) return true;
+                  }
+                }
+                curr = curr.parentElement || (curr.getRootNode && curr.getRootNode().host) || null;
+              }
+            } catch (_) {}
             return false;
           }
 
           function detectVideoSettingsMenuOpen() {
             try {
               if (hasVisibleMenuElement(document.querySelectorAll(VIDEO_MENU_OPEN_SELECTOR))) {
+                return true;
+              }
+              if (document.fullscreenElement &&
+                  hasVisibleMenuElement(document.fullscreenElement.querySelectorAll(VIDEO_MENU_OPEN_SELECTOR))) {
                 return true;
               }
               const backdrops = document.querySelectorAll(VIDEO_OVERLAY_BACKDROP_SELECTOR);
@@ -2650,18 +2898,20 @@ class AdBlockEngine(
                 if (!el || !el.isConnected) continue;
                 if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') continue;
                 const st = window.getComputedStyle(el);
-                if (!st || st.display === 'none' || st.visibility === 'hidden' || st.pointerEvents === 'none') continue;
-                if (parseFloat(st.opacity || '0') < 0.05) continue;
+                if (!st || st.display === 'none' || st.visibility === 'hidden') continue;
+                if (parseFloat(st.opacity || '0') < 0.05 && el.children.length === 0) continue;
                 const rect = el.getBoundingClientRect();
                 if (rect.width > 120 && rect.height > 120 &&
                     rect.bottom > 4 && rect.top < (vh - 4) &&
                     rect.right > 4 && rect.left < (vw - 4)) {
-                  return true;
+                  if (st.pointerEvents !== 'none' || el.children.length > 0) {
+                    return true;
+                  }
                 }
               }
               if (lastVideoMenuOpen === true ||
-                  (Date.now() - lastUserPlayerTapAt) < 4000 ||
-                  (Date.now() - lastOverflowTapAt) < 4000) {
+                  (Date.now() - lastUserPlayerTapAt) < 5000 ||
+                  (Date.now() - lastOverflowTapAt) < 5000) {
                 const deepNodes = queryAllDeep(document, VIDEO_MENU_OPEN_SELECTOR, false);
                 if (deepNodes.length > 0 && hasVisibleMenuElement(deepNodes)) {
                   return true;
@@ -2671,8 +2921,8 @@ class AdBlockEngine(
             return false;
           }
 
-          function reportVideoMenuState() {
-            const isOpen = detectVideoSettingsMenuOpen();
+          function reportVideoMenuState(forceTrueIfOpen) {
+            const isOpen = forceTrueIfOpen === true ? true : detectVideoSettingsMenuOpen();
             if (isOpen !== lastVideoMenuOpen) {
               lastVideoMenuOpen = isOpen;
               if (window.TubeLiteBridge && typeof window.TubeLiteBridge.setVideoMenuOpen === 'function') {
@@ -3342,16 +3592,35 @@ class AdBlockEngine(
 
           function scheduleMenuStateChecks() {
             reportVideoMenuState();
-            [30, 100, 220, 420, 750].forEach(ms => setTimeout(reportVideoMenuState, ms));
+            [16, 50, 110, 220, 420, 750].forEach(ms => setTimeout(reportVideoMenuState, ms));
           }
+
+          function handleMenuSurfaceTouchHint(e) {
+            if (!isDedicatedWatchPage()) return;
+            const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+            const target = (path && path.length > 0 ? path[0] : e.target);
+            if (!target || target.nodeType !== 1) return;
+            for (let i = 0; i < path.length; i++) {
+              const pNode = path[i];
+              if (pNode && pNode.nodeType === 1 && isElementInsideMenuSurface(pNode)) {
+                reportVideoMenuState(true);
+                return;
+              }
+            }
+            if (isElementInsideMenuSurface(target)) {
+              reportVideoMenuState(true);
+              return;
+            }
+            scheduleMenuStateChecks();
+          }
+
+          document.addEventListener('touchstart', handleMenuSurfaceTouchHint, true);
 
           document.addEventListener('pointerdown', (e) => {
             const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
             const target = (path && path.length > 0 ? path[0] : e.target);
             if (!target || typeof target.closest !== 'function') return;
-            if (isDedicatedWatchPage()) {
-              scheduleMenuStateChecks();
-            }
+            handleMenuSurfaceTouchHint(e);
             if (e.isTrusted === true && isDedicatedWatchPage() &&
                 target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
               const { video } = getActivePlayerAndVideo();

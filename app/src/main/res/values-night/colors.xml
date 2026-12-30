@@ -7,52 +7,52 @@
     <color name="yt_red_container">#2E4DA3FF</color>
     <color name="yt_on_red_container">#FFCAE6FF</color>
 
-    <!-- Deep Oceanic Midnight Surfaces & Translucent Blue Glass Cards -->
-    <color name="yt_bg">#FF071122</color>
-    <color name="yt_surface">#FF0B182E</color>
-    <color name="yt_surface_elevated">#223B82F6</color>
-    <color name="yt_surface_variant">#2E3B82F6</color>
-    <color name="yt_divider">#384DA3FF</color>
+    <!-- Deep Sapphire-Blue Surfaces & Translucent Blue Glass Cards -->
+    <color name="yt_bg">#FF0B1F42</color>
+    <color name="yt_surface">#FF122C59</color>
+    <color name="yt_surface_elevated">#333B82F6</color>
+    <color name="yt_surface_variant">#3D3B82F6</color>
+    <color name="yt_divider">#4760A5FA</color>
 
     <!-- Translucent Blue Header & Pill Chrome -->
-    <color name="yt_header_start">#E60D2347</color>
-    <color name="yt_header_end">#CC091833</color>
-    <color name="yt_header_border">#474DA3FF</color>
-    <color name="yt_header_action_bg">#294DA3FF</color>
-    <color name="yt_search_pill_bg">#244DA3FF</color>
+    <color name="yt_header_start">#F0122E5E</color>
+    <color name="yt_header_end">#E60D244C</color>
+    <color name="yt_header_border">#5260A5FA</color>
+    <color name="yt_header_action_bg">#2E4DA3FF</color>
+    <color name="yt_search_pill_bg">#294DA3FF</color>
 
     <!-- Text & Navigation Tints -->
     <color name="yt_text_primary">#FFF0F6FF</color>
-    <color name="yt_text_secondary">#FF9AB8E0</color>
+    <color name="yt_text_secondary">#FFA8C3EA</color>
     <color name="yt_icon_active">#FF5CA8FF</color>
-    <color name="yt_icon_inactive">#FF8AA8D6</color>
+    <color name="yt_icon_inactive">#FF90AFDB</color>
 
-    <color name="yt_nav_bg">#F0091529</color>
-    <color name="yt_nav_indicator">#334DA3FF</color>
+    <color name="yt_nav_bg">#F20D244C</color>
+    <color name="yt_nav_indicator">#384DA3FF</color>
 
     <!-- Translucent Blue Chips & Controls -->
-    <color name="yt_chip_bg">#264DA3FF</color>
+    <color name="yt_chip_bg">#2B4DA3FF</color>
     <color name="yt_chip_selected_bg">#FF2584FF</color>
     <color name="yt_chip_selected_text">#FFFFFFFF</color>
 
     <!-- Ad-Free Shield & Semantic Blue / Transparent Blue Option Accents -->
     <color name="yt_shield_green">#FF60B2FF</color>
-    <color name="yt_shield_bg">#2B4DA3FF</color>
+    <color name="yt_shield_bg">#2E4DA3FF</color>
 
     <color name="opt_blue_fg">#FF60A5FA</color>
-    <color name="opt_blue_bg">#294DA3FF</color>
+    <color name="opt_blue_bg">#2E4DA3FF</color>
     <color name="opt_crimson_fg">#FF38BDF8</color>
-    <color name="opt_crimson_bg">#2938BDF8</color>
+    <color name="opt_crimson_bg">#2E38BDF8</color>
     <color name="opt_amber_fg">#FF93C5FD</color>
-    <color name="opt_amber_bg">#2960A5FA</color>
+    <color name="opt_amber_bg">#2E60A5FA</color>
     <color name="opt_violet_fg">#FF7EB8FF</color>
-    <color name="opt_violet_bg">#2E3B82F6</color>
+    <color name="opt_violet_bg">#333B82F6</color>
     <color name="opt_teal_fg">#FF67E8F9</color>
-    <color name="opt_teal_bg">#2922D3EE</color>
+    <color name="opt_teal_bg">#2E22D3EE</color>
     <color name="opt_emerald_fg">#FF60B2FF</color>
-    <color name="opt_emerald_bg">#294DA3FF</color>
+    <color name="opt_emerald_bg">#2E4DA3FF</color>
 
-    <color name="yt_black">#FF071122</color>
+    <color name="yt_black">#FF081733</color>
     <color name="yt_white">#FFFFFFFF</color>
-    <color name="yt_scrim">#CC040B18</color>
+    <color name="yt_scrim">#CC06132B</color>
 </resources>

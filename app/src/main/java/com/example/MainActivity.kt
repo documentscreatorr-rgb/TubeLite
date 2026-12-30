@@ -101,6 +101,7 @@ class MainActivity :
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var isFullscreen = false
+    private var isFullscreenFromWatch = false
     private var isLandscapeWatch = false
     private var isLibraryVisible = false
     private var isSubscriptionsVisible = false
@@ -372,7 +373,8 @@ class MainActivity :
                     adBlockEngine.buildDocumentStartAdBlockScript(
                         initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
                         isWatchContainer = false,
-                        initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
+                        initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled,
+                        isDarkTheme = isDarkModeActive()
                     ),
                     YOUTUBE_ORIGIN_RULES
                 )
@@ -473,7 +475,8 @@ class MainActivity :
                         adBlockEngine.buildDocumentStartAdBlockScript(
                             initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
                             isWatchContainer = false,
-                            initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
+                            initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled,
+                            isDarkTheme = isDarkModeActive()
                         )
                     )
                 }
@@ -601,6 +604,7 @@ class MainActivity :
                 }
                 customView = view
                 customViewCallback = callback
+                isFullscreenFromWatch = false
                 enterFullscreenMode(view)
             }
 
@@ -1479,6 +1483,7 @@ class MainActivity :
             landscapeLockController.setLocked(false)
         }
         isFullscreen = false
+        isFullscreenFromWatch = false
         isVideoSettingsOpen = false
         suppressLandscapeWatchUntilMs = System.currentTimeMillis() + 700L
         binding.fullscreenContainer.isVisible = false
@@ -1594,8 +1599,14 @@ class MainActivity :
     private fun applyVideoSettingsMenuOpen(isOpen: Boolean) {
         if (isVideoSettingsOpen == isOpen) return
         isVideoSettingsOpen = isOpen
-        if (isOpen && ::landscapeGestureController.isInitialized) {
-            landscapeGestureController.hideImmediate()
+        if (isOpen) {
+            if (::landscapeGestureController.isInitialized) {
+                landscapeGestureController.hideImmediate()
+            }
+            binding.fullscreenContainer.cancelActiveGesture()
+            if (::watchMiniPlayerController.isInitialized) {
+                watchMiniPlayerController.zoomContainer.cancelActiveGesture()
+            }
         }
         syncZoomControllerAvailability(showHudImmediately = false)
     }
@@ -2009,7 +2020,7 @@ class MainActivity :
     }
 
     override fun onVideoMenuOpenChanged(isOpen: Boolean) {
-        if (!isWatchActive() || isFullscreen) {
+        if (!isWatchActive() && !isFullscreenFromWatch) {
             applyVideoSettingsMenuOpen(isOpen)
         }
     }
@@ -2102,6 +2113,7 @@ class MainActivity :
         }
         customView = view
         customViewCallback = callback
+        isFullscreenFromWatch = true
         enterFullscreenMode(view)
     }
 

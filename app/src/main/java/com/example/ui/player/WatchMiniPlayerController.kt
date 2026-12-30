@@ -951,7 +951,8 @@ class WatchMiniPlayerController(
                     adBlockEngine.buildDocumentStartAdBlockScript(
                         initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
                         isWatchContainer = true,
-                        initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
+                        initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled,
+                        isDarkTheme = isDarkMode()
                     ),
                     YOUTUBE_ORIGIN_RULES
                 )
@@ -1072,7 +1073,8 @@ class WatchMiniPlayerController(
                         adBlockEngine.buildDocumentStartAdBlockScript(
                             initialAdBlockEnabled = repository.appSettings.value.adBlockEnabled,
                             isWatchContainer = true,
-                            initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled
+                            initialPlaybackInFeeds = repository.appSettings.value.playbackInFeedsEnabled,
+                            isDarkTheme = isDarkMode()
                         )
                     )
                 }

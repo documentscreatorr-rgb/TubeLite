@@ -123,6 +123,11 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 
+    fun cancelActiveGesture() {
+        mode = GestureMode.NONE
+        recycleVelocityTracker()
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (zoomEnabled && ev.actionMasked == MotionEvent.ACTION_UP && mode == GestureMode.NONE) {
             val dist = hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble())
