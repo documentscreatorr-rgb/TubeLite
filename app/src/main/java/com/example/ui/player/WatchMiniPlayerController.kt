@@ -149,6 +149,7 @@ class WatchMiniPlayerController(
     private var lastRestingMiniY = -1f
     private var lastProgressSaveAtMs = 0L
     private var lastNotifyPipAtMs = 0L
+    private var ignoreProgressUntilMs = 0L
 
     private var morphAnimator: ValueAnimator? = null
     private var interactiveDragStarted = false
@@ -314,6 +315,7 @@ class WatchMiniPlayerController(
 
     fun minimize(animate: Boolean = true) {
         if (state != WatchPlayerState.EXPANDED) return
+        binding.watchZoomContainer.cancelActiveGesture()
         saveCurrentProgress(force = true)
         cancelMorphAnimator()
         setControlsVisible(false)
@@ -525,6 +527,7 @@ class WatchMiniPlayerController(
     }
 
     fun close(animate: Boolean) {
+        binding.watchZoomContainer.cancelActiveGesture()
         mainHandler.removeCallbacks(autoHideControlsRunnable)
         cancelPendingSeekRetry()
         cancelMorphAnimator()
@@ -806,6 +809,7 @@ class WatchMiniPlayerController(
             if (durationSec > 1) t.coerceAtMost(durationSec - 1) else t
         }
         if (clamped != null) {
+            ignoreProgressUntilMs = android.os.SystemClock.uptimeMillis() + 500L
             currentTimeSec = clamped
             if (durationSec > 0) {
                 val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
@@ -1716,6 +1720,7 @@ class WatchMiniPlayerController(
 
     override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
         if (!isActive) return
+        if (android.os.SystemClock.uptimeMillis() < ignoreProgressUntilMs) return
         currentTimeSec = positionSec.coerceAtLeast(0)
         if (durationSec > 0) {
             this.durationSec = durationSec

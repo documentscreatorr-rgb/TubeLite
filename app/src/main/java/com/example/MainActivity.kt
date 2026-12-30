@@ -674,7 +674,8 @@ class MainActivity :
             context = this,
             window = window,
             brightnessBinding = binding.brightnessVerticalHud,
-            volumeBinding = binding.volumeVerticalHud
+            volumeBinding = binding.volumeVerticalHud,
+            seekPreviewPill = binding.tvSeekPreviewPill
         )
 
         landscapeLockController = LandscapeLockController(
@@ -735,33 +736,37 @@ class MainActivity :
                     landscapeLockController.hideButtonImmediately()
                 }
                 if (isWatchActive()) {
-                    landscapeGestureController.beginSeekGesture(
-                        watchMiniPlayerController.getCurrentTimeSec(),
-                        watchMiniPlayerController.getDurationSec()
+                    val sessionId = landscapeGestureController.beginSeekGesture(
+                        cachedSec = watchMiniPlayerController.getCurrentTimeSec(),
+                        cachedDurationSec = watchMiniPlayerController.getDurationSec(),
+                        anchorIsLive = false
                     )
                     watchMiniPlayerController.beginNativeScrub { cur, dur ->
-                        landscapeGestureController.updateSeekAnchor(cur, dur)
+                        val deferredTarget = landscapeGestureController.updateSeekAnchor(sessionId, cur, dur)
+                        if (deferredTarget != null) {
+                            watchMiniPlayerController.endNativeScrub(deferredTarget)
+                        }
                     }
                 } else {
-                    landscapeGestureController.beginSeekGesture(0, 0)
+                    val sessionId = landscapeGestureController.beginSeekGesture(
+                        cachedSec = 0,
+                        cachedDurationSec = 0,
+                        anchorIsLive = false
+                    )
                     safeEvalJs(adBlockEngine.buildBeginNativeScrubScript()) { raw ->
                         val parts = raw?.trim()?.trim('"')?.split("|")
                         val cur = parts?.getOrNull(0)?.toIntOrNull() ?: 0
                         val dur = parts?.getOrNull(1)?.toIntOrNull() ?: 0
-                        landscapeGestureController.updateSeekAnchor(cur, dur)
+                        val deferredTarget = landscapeGestureController.updateSeekAnchor(sessionId, cur, dur)
+                        if (deferredTarget != null) {
+                            safeEvalJs(adBlockEngine.buildEndNativeScrubScript(deferredTarget))
+                        }
                     }
                 }
             }
 
             override fun onSeekGestureDelta(totalDxNorm: Float) {
-                val targetSec = landscapeGestureController.adjustSeekBy(totalDxNorm)
-                if (landscapeGestureController.shouldDispatchLiveSeek(targetSec)) {
-                    if (isWatchActive()) {
-                        watchMiniPlayerController.previewNativeScrub(targetSec)
-                    } else {
-                        safeEvalJs(adBlockEngine.buildPreviewNativeScrubScript(targetSec))
-                    }
-                }
+                landscapeGestureController.adjustSeekBy(totalDxNorm)
             }
 
             override fun onSeekGestureEnd(commit: Boolean) {
@@ -787,8 +792,10 @@ class MainActivity :
         }
         binding.fullscreenContainer.listener = touchListener
         binding.fullscreenContainer.currentScaleProvider = { landscapeZoomController.scale }
+        binding.fullscreenContainer.fillScaleProvider = { landscapeZoomController.fillScale }
         watchMiniPlayerController.zoomContainer.listener = touchListener
         watchMiniPlayerController.zoomContainer.currentScaleProvider = { landscapeZoomController.scale }
+        watchMiniPlayerController.zoomContainer.fillScaleProvider = { landscapeZoomController.fillScale }
     }
 
     private fun setupSwipeRefresh() {
@@ -1479,6 +1486,7 @@ class MainActivity :
 
     private fun exitFullscreenMode() {
         if (!isFullscreen) return
+        binding.fullscreenContainer.cancelActiveGesture()
         if (::landscapeLockController.isInitialized && landscapeLockController.isLocked) {
             landscapeLockController.setLocked(false)
         }

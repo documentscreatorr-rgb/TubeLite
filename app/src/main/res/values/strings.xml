@@ -233,7 +233,9 @@
     <string name="zoom_label_original">1.0×</string>
     <string name="zoom_label_fill">Fill</string>
     <string name="zoom_label_factor">%1$.1f×</string>
-    <string name="zoom_badge_original">Original • 1.0×</string>
+    <string name="zoom_badge_original">Original • 100%</string>
+    <string name="zoom_badge_to_fill">Zoom to fill</string>
+    <string name="zoom_badge_percent">%1$d%%</string>
     <string name="zoom_badge_fill">Zoomed to fill • %1$.2f×</string>
     <string name="zoom_badge_scale">Zoom %1$.2f×</string>
 
@@ -253,6 +255,7 @@
     <string name="gesture_tag_boost">BOOST</string>
     <string name="gesture_badge_muted">MUTED</string>
     <string name="gesture_seek_time_pair">%1$s / %2$s</string>
+    <string name="gesture_seek_pill_format">%1$s  •  %2$s</string>
 
     <!-- Landscape Screen Lock -->
     <string name="cd_lock_screen">Lock video screen</string>

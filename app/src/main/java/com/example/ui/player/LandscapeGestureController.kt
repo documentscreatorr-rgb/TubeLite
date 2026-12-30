@@ -6,34 +6,36 @@ import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.TextView
 import androidx.core.view.isVisible
 import com.example.R
 import com.example.databinding.LayoutVerticalGestureMeterBinding
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * Handles invisible left-side brightness (1-100%) shown vertically on the left,
  * right-side 200% volume (0-200%) shown vertically on the right,
- * and native horizontal left/right swipe-to-seek calculations (driving YouTube's native scrubber bar
- * directly without a separate fast-forward overlay).
+ * and reliable horizontal swipe-to-seek with an accurate live anchor and zero-stutter preview pill.
  */
 class LandscapeGestureController(
     private val context: Context,
     private val window: Window,
     private val brightnessBinding: LayoutVerticalGestureMeterBinding,
-    private val volumeBinding: LayoutVerticalGestureMeterBinding
+    private val volumeBinding: LayoutVerticalGestureMeterBinding,
+    private val seekPreviewPill: TextView? = null
 ) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { hideAllSmoothly() }
+    private val hideSeekPillRunnable = Runnable { hideViewSmoothly(seekPreviewPill) }
 
     private var brightnessValue: Float = -1f
     private var volumeNorm: Float = -1f // 0.0f..1.0f = system volume; 1.0f..2.0f = LoudnessEnhancer boost
@@ -41,16 +43,19 @@ class LandscapeGestureController(
     private var lastAppliedStreamStep: Int = -1
 
     private var seekActive: Boolean = false
+    private var seekAnchorReady: Boolean = false
+    private var seekSessionCounter: Long = 0L
+    private var activeSeekSessionId: Long = 0L
     private var seekAnchorSec: Int = 0
     private var seekDurationSec: Int = 0
     private var seekLastDxNorm: Float = 0f
     private var seekTargetSec: Int = 0
-    private var lastDispatchedSeekSec: Int = -1
-    private var lastLiveSeekDispatchMs: Long = 0L
-    private var hasDispatchedLiveSeek: Boolean = false
+    private var hasSeekDeltaMoved: Boolean = false
+    private var pendingCommitSessionId: Long = 0L
+    private var pendingCommitDxNorm: Float = 0f
 
     fun beginBrightnessGesture() {
-        seekActive = false
+        cancelSeekState()
         if (brightnessValue < 0f) {
             brightnessValue = readInitialBrightness()
         }
@@ -67,7 +72,7 @@ class LandscapeGestureController(
     }
 
     fun beginVolumeGesture() {
-        seekActive = false
+        cancelSeekState()
         syncVolumeFromSystemIfNeeded()
         showVolumeMeter()
     }
@@ -79,63 +84,101 @@ class LandscapeGestureController(
         showVolumeMeter()
     }
 
-    fun beginSeekGesture(currentSec: Int, durationSec: Int) {
+    fun beginSeekGesture(cachedSec: Int, cachedDurationSec: Int, anchorIsLive: Boolean = false): Long {
         hideImmediate()
+        seekSessionCounter += 1L
+        activeSeekSessionId = seekSessionCounter
         seekActive = true
-        seekAnchorSec = currentSec.coerceAtLeast(0)
-        seekDurationSec = durationSec.coerceAtLeast(0)
+        seekAnchorReady = anchorIsLive
+        seekAnchorSec = cachedSec.coerceAtLeast(0)
+        seekDurationSec = cachedDurationSec.coerceAtLeast(0)
         seekLastDxNorm = 0f
         seekTargetSec = seekAnchorSec
-        lastDispatchedSeekSec = -1
-        lastLiveSeekDispatchMs = 0L
-        hasDispatchedLiveSeek = false
+        hasSeekDeltaMoved = false
+        pendingCommitSessionId = 0L
+        pendingCommitDxNorm = 0f
+        return activeSeekSessionId
     }
 
-    fun updateSeekAnchor(liveCurrentSec: Int, liveDurationSec: Int) {
-        if (!seekActive) return
+    /**
+     * Updates the seek anchor once live video time arrives from JS.
+     * If user already released a fast swipe before the JS callback arrived, returns the target
+     * so the host can commit that seek cleanly instead of discarding it or jumping to 0:00.
+     */
+    fun updateSeekAnchor(sessionId: Long, liveCurrentSec: Int, liveDurationSec: Int): Int? {
+        if (sessionId != activeSeekSessionId) return null
         if (liveCurrentSec >= 0) {
             seekAnchorSec = liveCurrentSec
         }
         if (liveDurationSec > 0) {
             seekDurationSec = liveDurationSec
         }
-        recomputeSeekTarget()
+        seekAnchorReady = true
+
+        if (pendingCommitSessionId == sessionId) {
+            seekLastDxNorm = pendingCommitDxNorm
+            pendingCommitSessionId = 0L
+            pendingCommitDxNorm = 0f
+            val target = recomputeSeekTarget()
+            val delta = target - seekAnchorSec
+            return if (abs(delta) >= 1) target else null
+        }
+
+        if (!seekActive) return null
+        val target = recomputeSeekTarget()
+        if (hasSeekDeltaMoved) {
+            showSeekPreview(target, seekAnchorSec, seekDurationSec)
+        }
+        return null
     }
 
-    fun adjustSeekBy(totalDxNorm: Float): Int {
-        if (!seekActive) {
-            beginSeekGesture(seekAnchorSec, seekDurationSec)
-        }
+    fun adjustSeekBy(totalDxNorm: Float): Int? {
+        if (!seekActive) return null
         seekLastDxNorm = totalDxNorm
-        return recomputeSeekTarget()
+        hasSeekDeltaMoved = true
+        if (!seekAnchorReady) return null
+        val target = recomputeSeekTarget()
+        showSeekPreview(target, seekAnchorSec, seekDurationSec)
+        return target
     }
 
-    fun shouldDispatchLiveSeek(targetSec: Int, nowMs: Long = SystemClock.uptimeMillis()): Boolean {
-        if (!seekActive) return false
-        if (targetSec == lastDispatchedSeekSec) return false
-        if (nowMs - lastLiveSeekDispatchMs < LIVE_SEEK_THROTTLE_MS && lastLiveSeekDispatchMs > 0L) {
-            return false
-        }
-        lastDispatchedSeekSec = targetSec
-        lastLiveSeekDispatchMs = nowMs
-        hasDispatchedLiveSeek = true
-        return true
-    }
+    fun isAnchorReady(): Boolean = seekActive && seekAnchorReady
+
+    fun getSeekAnchorSec(): Int = seekAnchorSec
 
     fun finishSeekGesture(commit: Boolean): Int? {
         val wasActive = seekActive
+        val wasReady = seekAnchorReady
+        val sessionId = activeSeekSessionId
         val delta = seekTargetSec - seekAnchorSec
         val target = seekTargetSec
-        val didLiveSeek = hasDispatchedLiveSeek
+        val lastDx = seekLastDxNorm
         seekActive = false
-        lastDispatchedSeekSec = -1
-        lastLiveSeekDispatchMs = 0L
-        hasDispatchedLiveSeek = false
-        return when {
-            commit && wasActive && abs(delta) >= 1 -> target
-            !commit && wasActive && didLiveSeek -> seekAnchorSec
-            else -> null
+
+        handler.removeCallbacks(hideSeekPillRunnable)
+        handler.postDelayed(hideSeekPillRunnable, if (commit) 550L else 120L)
+
+        if (!commit || !wasActive) {
+            pendingCommitSessionId = 0L
+            pendingCommitDxNorm = 0f
+            return null
         }
+        if (!wasReady) {
+            if (abs(lastDx) > 0.015f) {
+                pendingCommitSessionId = sessionId
+                pendingCommitDxNorm = lastDx
+            }
+            return null
+        }
+        return if (abs(delta) >= 1) target else null
+    }
+
+    private fun cancelSeekState() {
+        seekActive = false
+        seekAnchorReady = false
+        pendingCommitSessionId = 0L
+        pendingCommitDxNorm = 0f
+        hideViewImmediate(seekPreviewPill)
     }
 
     private fun recomputeSeekTarget(): Int {
@@ -150,6 +193,46 @@ class LandscapeGestureController(
         val target = (seekAnchorSec + rawDelta).coerceIn(0, maxSec)
         seekTargetSec = target
         return target
+    }
+
+    private fun showSeekPreview(targetSec: Int, anchorSec: Int, durationSec: Int) {
+        val pill = seekPreviewPill ?: return
+        val delta = targetSec - anchorSec
+        if (delta == 0 && !pill.isVisible) return
+        val deltaText = if (delta >= 0) {
+            context.getString(R.string.gesture_seek_delta_plus, delta)
+        } else {
+            context.getString(R.string.gesture_seek_delta_minus, abs(delta))
+        }
+        val timeText = if (durationSec > 0) {
+            context.getString(
+                R.string.gesture_seek_time_pair,
+                formatDuration(targetSec),
+                formatDuration(durationSec)
+            )
+        } else {
+            formatDuration(targetSec)
+        }
+        pill.text = context.getString(R.string.gesture_seek_pill_format, deltaText, timeText)
+        handler.removeCallbacks(hideSeekPillRunnable)
+        pill.animate().cancel()
+        if (!pill.isVisible) {
+            pill.alpha = 0f
+            pill.scaleX = 0.94f
+            pill.scaleY = 0.94f
+            pill.isVisible = true
+            pill.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setInterpolator(DecelerateInterpolator())
+                .setDuration(100L)
+                .start()
+        } else {
+            pill.alpha = 1f
+            pill.scaleX = 1f
+            pill.scaleY = 1f
+        }
     }
 
     fun onGestureEnd() {
@@ -171,13 +254,16 @@ class LandscapeGestureController(
 
     fun hideImmediate() {
         handler.removeCallbacks(hideRunnable)
+        handler.removeCallbacks(hideSeekPillRunnable)
         hideViewImmediate(brightnessBinding.verticalMeterRoot)
         hideViewImmediate(volumeBinding.verticalMeterRoot)
+        hideViewImmediate(seekPreviewPill)
     }
 
     fun release() {
-        seekActive = false
+        cancelSeekState()
         handler.removeCallbacks(hideRunnable)
+        handler.removeCallbacks(hideSeekPillRunnable)
         hideImmediate()
         runCatching {
             loudnessEnhancer?.enabled = false
@@ -361,8 +447,8 @@ class LandscapeGestureController(
         hideViewSmoothly(volumeBinding.verticalMeterRoot)
     }
 
-    private fun hideViewSmoothly(root: View) {
-        if (!root.isVisible) return
+    private fun hideViewSmoothly(root: View?) {
+        if (root == null || !root.isVisible) return
         root.animate().cancel()
         root.animate()
             .alpha(0f)
@@ -378,12 +464,25 @@ class LandscapeGestureController(
             .start()
     }
 
-    private fun hideViewImmediate(root: View) {
+    private fun hideViewImmediate(root: View?) {
+        if (root == null) return
         root.animate().cancel()
         root.isVisible = false
         root.alpha = 1f
         root.scaleX = 1f
         root.scaleY = 1f
+    }
+
+    private fun formatDuration(sec: Int): String {
+        val total = sec.coerceAtLeast(0)
+        val hours = total / 3600
+        val mins = (total % 3600) / 60
+        val secs = total % 60
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
+        } else {
+            String.format(Locale.US, "%d:%02d", mins, secs)
+        }
     }
 
     companion object {
@@ -392,6 +491,5 @@ class LandscapeGestureController(
         private const val MAX_VOLUME_NORM = 2.0f
         private const val MAX_BOOST_MB = 950
         private const val AUTO_HIDE_MS = 750L
-        private const val LIVE_SEEK_THROTTLE_MS = 85L
     }
 }

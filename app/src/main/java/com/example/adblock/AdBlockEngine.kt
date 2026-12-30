@@ -1285,35 +1285,30 @@ class AdBlockEngine(
             html[data-tubelite-zoom-active="true"] .html5-video-player video.html5-main-video,
             html[data-tubelite-zoom-active="true"] #movie_player video,
             html[data-tubelite-zoom-active="true"] .player-container video {
-              transform: translate3d(var(--tl-zoom-tx, 0px), var(--tl-zoom-ty, 0px), 0) scale(var(--tl-zoom-scale, 1)) !important;
               transform-origin: center center !important;
+              will-change: transform !important;
             }
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="true"] ytm-player video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="true"] #player-container-id video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="true"] .html5-video-player video.html5-main-video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="true"] #movie_player video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="true"] .player-container video {
-              transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), opacity 0.14s ease !important;
-            }
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="false"] ytm-player video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="false"] #player-container-id video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="false"] .html5-video-player video.html5-main-video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="false"] #movie_player video,
-            html[data-tubelite-zoom-active="true"][data-tubelite-zoom-animate="false"] .player-container video {
-              transition: opacity 0.14s ease !important;
-            }
-            /* Keep YouTube's native scrubber / progress bar visible during horizontal swipe scrubbing */
-            html[data-tubelite-native-scrub="true"] #movie_player.ytp-autohide .ytp-chrome-bottom,
+            /* Keep YouTube's native scrubber / progress bar visible ONLY while actively scrubbing */
             html[data-tubelite-native-scrub="true"] #movie_player .ytp-chrome-bottom,
             html[data-tubelite-native-scrub="true"] #movie_player .ytp-progress-bar-container,
-            html[data-tubelite-native-scrub="true"] #movie_player .ytp-gradient-bottom,
             html[data-tubelite-native-scrub="true"] ytm-custom-control,
-            html[data-tubelite-native-scrub="true"] ytm-custom-control.fadeout,
             html[data-tubelite-native-scrub="true"] .player-controls-overlay,
             html[data-tubelite-native-scrub="true"] .player-controls-bottom,
             html[data-tubelite-native-scrub="true"] yt-player-controls-overlay {
               opacity: 1 !important;
               visibility: visible !important;
+            }
+            /* Ensure timer pill & fullscreen extender hide cleanly when YouTube fades player controls */
+            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout,
+            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .player-controls-bottom,
+            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .time-display,
+            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .fullscreen-icon,
+            html:not([data-tubelite-native-scrub="true"]) ytm-custom-control.fadeout .player-control-overlay-fullscreen-button,
+            html:not([data-tubelite-native-scrub="true"]) #movie_player.ytp-autohide .ytp-chrome-bottom,
+            html:not([data-tubelite-native-scrub="true"]) #movie_player.ytp-autohide .ytp-time-display,
+            html:not([data-tubelite-native-scrub="true"]) #movie_player.ytp-autohide .ytp-fullscreen-button {
+              opacity: 0 !important;
+              pointer-events: none !important;
             }
 
             /* TubeLite Blue YouTube Web & Player Accent Theme (blueish feed/pages/sheets, pure black video player) */
@@ -2681,10 +2676,29 @@ class AdBlockEngine(
             }
           }
 
+          function ensureControlsAutoFadeWhenPlaying(player, video) {
+            try {
+              if (!isDedicatedWatchPage() || !video || video.paused || video.ended || document.hidden) return;
+              if (lastVideoMenuOpen === true) return;
+              if (document.documentElement.getAttribute('data-tubelite-native-scrub') === 'true') return;
+              const lastTouch = window.__tlLastPlayerTouchAt || 0;
+              if (lastTouch > 0 && (Date.now() - lastTouch) < 4200) return;
+              const cc = document.querySelector('ytm-custom-control');
+              if (cc && cc.classList && !cc.classList.contains('fadeout')) {
+                cc.classList.add('fadeout');
+              }
+              if (player && player.classList && !player.classList.contains('ytp-autohide')) {
+                if (typeof player.hideControls === 'function') player.hideControls();
+                player.classList.add('ytp-autohide');
+              }
+            } catch (_) {}
+          }
+
           function reportPlaybackState() {
             const { player, video } = getActivePlayerAndVideo();
             maybeKickstartWatchVideo(player, video);
             ensureAutoUnmuted(player, video);
+            ensureControlsAutoFadeWhenPlaying(player, video);
             const rawPlaying = !!(video && !video.paused && !video.ended && !adWasShowing);
             const ready = !!(video && video.readyState >= 2);
             const keepLiveInTransition = !!(
@@ -2883,29 +2897,34 @@ class AdBlockEngine(
 
           function detectVideoSettingsMenuOpen() {
             try {
-              if (hasVisibleMenuElement(document.querySelectorAll(VIDEO_MENU_OPEN_SELECTOR))) {
+              const fastCandidate = document.querySelector(VIDEO_MENU_OPEN_SELECTOR);
+              if (fastCandidate && hasVisibleMenuElement(document.querySelectorAll(VIDEO_MENU_OPEN_SELECTOR))) {
                 return true;
               }
               if (document.fullscreenElement &&
+                  document.fullscreenElement.querySelector(VIDEO_MENU_OPEN_SELECTOR) &&
                   hasVisibleMenuElement(document.fullscreenElement.querySelectorAll(VIDEO_MENU_OPEN_SELECTOR))) {
                 return true;
               }
-              const backdrops = document.querySelectorAll(VIDEO_OVERLAY_BACKDROP_SELECTOR);
-              const vw = window.innerWidth || 1080;
-              const vh = window.innerHeight || 1920;
-              for (let i = 0; i < backdrops.length; i++) {
-                const el = backdrops[i];
-                if (!el || !el.isConnected) continue;
-                if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') continue;
-                const st = window.getComputedStyle(el);
-                if (!st || st.display === 'none' || st.visibility === 'hidden') continue;
-                if (parseFloat(st.opacity || '0') < 0.05 && el.children.length === 0) continue;
-                const rect = el.getBoundingClientRect();
-                if (rect.width > 120 && rect.height > 120 &&
-                    rect.bottom > 4 && rect.top < (vh - 4) &&
-                    rect.right > 4 && rect.left < (vw - 4)) {
-                  if (st.pointerEvents !== 'none' || el.children.length > 0) {
-                    return true;
+              const backdropCandidate = document.querySelector(VIDEO_OVERLAY_BACKDROP_SELECTOR);
+              if (backdropCandidate) {
+                const backdrops = document.querySelectorAll(VIDEO_OVERLAY_BACKDROP_SELECTOR);
+                const vw = window.innerWidth || 1080;
+                const vh = window.innerHeight || 1920;
+                for (let i = 0; i < backdrops.length; i++) {
+                  const el = backdrops[i];
+                  if (!el || !el.isConnected) continue;
+                  if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') continue;
+                  const st = window.getComputedStyle(el);
+                  if (!st || st.display === 'none' || st.visibility === 'hidden') continue;
+                  if (parseFloat(st.opacity || '0') < 0.05 && el.children.length === 0) continue;
+                  const rect = el.getBoundingClientRect();
+                  if (rect.width > 120 && rect.height > 120 &&
+                      rect.bottom > 4 && rect.top < (vh - 4) &&
+                      rect.right > 4 && rect.left < (vw - 4)) {
+                    if (st.pointerEvents !== 'none' || el.children.length > 0) {
+                      return true;
+                    }
                   }
                 }
               }
@@ -2945,7 +2964,11 @@ class AdBlockEngine(
             if (sec < 0) return false;
             if (video.readyState >= 1) {
               try {
-                video.currentTime = sec;
+                if (player && typeof player.seekTo === 'function') {
+                  player.seekTo(sec, true);
+                } else {
+                  video.currentTime = sec;
+                }
                 if (isDedicatedWatchPage() &&
                     location.href !== userPausedWatchKey &&
                     location.href !== window.__tlUserPausedWatchKey &&
@@ -2996,10 +3019,8 @@ class AdBlockEngine(
               brandingDirty = false;
               const BLUE_PRIMARY = '#0D6EFD';
               const BLUE_FILTER = 'hue-rotate(218deg) saturate(1.18)';
-              const svgNodes = queryAllDeep(
-                document,
-                'svg:not([data-tl-blue-done]), svg g:not([data-tl-blue-done]), svg path:not([data-tl-blue-done]), svg rect:not([data-tl-blue-done]), svg circle:not([data-tl-blue-done]), svg polygon:not([data-tl-blue-done]), svg ellipse:not([data-tl-blue-done]), svg use:not([data-tl-blue-done]), svg stop:not([data-tl-blue-done])',
-                false
+              const svgNodes = document.querySelectorAll(
+                'svg:not([data-tl-blue-done]), svg g:not([data-tl-blue-done]), svg path:not([data-tl-blue-done]), svg rect:not([data-tl-blue-done]), svg circle:not([data-tl-blue-done]), svg polygon:not([data-tl-blue-done]), svg ellipse:not([data-tl-blue-done]), svg use:not([data-tl-blue-done]), svg stop:not([data-tl-blue-done])'
               );
               for (let i = 0; i < svgNodes.length; i++) {
                 const el = svgNodes[i];
@@ -3016,8 +3037,8 @@ class AdBlockEngine(
 
                 let compFill = '', compStroke = '', compStop = '', compColor = '';
                 const needsComputed = !attrHit && (
-                  (!isNeutralSvgPaint(fillAttr) && !isNeutralSvgPaint(inlineFill)) ||
-                  (el.closest && el.closest('ytm-feed-nudge-renderer, feed-nudge-view-model, .feed-nudge, ytm-empty-state-renderer, ytm-search-nudge-renderer, ytm-logo, ytm-mobile-topbar-renderer, #movie_player'))
+                  (!isNeutralSvgPaint(fillAttr) && !isNeutralSvgPaint(inlineFill) &&
+                    el.closest && el.closest('ytm-feed-nudge-renderer, feed-nudge-view-model, .feed-nudge, ytm-empty-state-renderer, ytm-search-nudge-renderer, ytm-logo, ytm-mobile-topbar-renderer, .ytp-large-play-button'))
                 );
                 if (needsComputed) {
                   try {
@@ -3206,18 +3227,19 @@ class AdBlockEngine(
             reportVideoMenuState();
           };
 
-          function onRootMutations(mutationsList) {
-            if (mutationsList && mutationsList.length > 0) {
-              for (let i = 0; i < mutationsList.length; i++) {
-                if (mutationsList[i].addedNodes && mutationsList[i].addedNodes.length > 0) {
-                  brandingDirty = true;
-                  break;
-                }
+          let debouncedMenuTimer = null;
+          function scheduleDebouncedMenuCheck() {
+            if (debouncedMenuTimer || !isDedicatedWatchPage()) return;
+            debouncedMenuTimer = setTimeout(() => {
+              debouncedMenuTimer = null;
+              if (!document.hidden && isDedicatedWatchPage()) {
+                reportVideoMenuState();
               }
-            }
-            reportVideoMenuState();
-            if (rafPending || throttleTimer) return;
-            // Ignore high-frequency scrubber/time/caption DOM updates inside the video player
+            }, 110);
+          }
+
+          function onRootMutations(mutationsList) {
+            // Fast-path exit on high-frequency scrubber/time/caption DOM updates inside the video player
             if (mutationsList && mutationsList.length > 0 && mutationsList.length <= 24) {
               let allInPlayer = true;
               for (let i = 0; i < mutationsList.length; i++) {
@@ -3229,6 +3251,16 @@ class AdBlockEngine(
               }
               if (allInPlayer) return;
             }
+            if (mutationsList && mutationsList.length > 0) {
+              for (let i = 0; i < mutationsList.length; i++) {
+                if (mutationsList[i].addedNodes && mutationsList[i].addedNodes.length > 0) {
+                  brandingDirty = true;
+                  break;
+                }
+              }
+            }
+            scheduleDebouncedMenuCheck();
+            if (rafPending || throttleTimer) return;
             rafPending = true;
             throttleTimer = setTimeout(() => {
               throttleTimer = null;
@@ -3244,7 +3276,7 @@ class AdBlockEngine(
                 handleVideoAdsFast();
                 window.__tubeliteEnforceFeedPlayback();
               });
-            }, isDedicatedWatchPage() ? 520 : 320);
+            }, isDedicatedWatchPage() ? 550 : 340);
           }
 
           // Notify Android immediately (0ms microtask) on SPA navigation while deferring cosmetic scans.
@@ -3614,24 +3646,35 @@ class AdBlockEngine(
             scheduleMenuStateChecks();
           }
 
-          document.addEventListener('touchstart', handleMenuSurfaceTouchHint, true);
+          document.addEventListener('touchstart', (e) => {
+            try {
+              const target = e.target;
+              if (target && typeof target.closest === 'function' &&
+                  target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+                window.__tlLastPlayerTouchAt = Date.now();
+              }
+            } catch (_) {}
+            handleMenuSurfaceTouchHint(e);
+          }, true);
 
           document.addEventListener('pointerdown', (e) => {
             const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
             const target = (path && path.length > 0 ? path[0] : e.target);
             if (!target || typeof target.closest !== 'function') return;
             handleMenuSurfaceTouchHint(e);
-            if (e.isTrusted === true && isDedicatedWatchPage() &&
-                target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
-              const { video } = getActivePlayerAndVideo();
-              if (isExplicitPlayPauseButton(target)) {
-                if (video && video.paused) {
-                  window.__tlExplicitPlayTapAt = Date.now();
-                  userPausedWatchKey = '';
-                  window.__tlUserPausedWatchKey = '';
-                  window.__tlPipUserPaused = false;
-                } else if (video && !video.paused) {
-                  lastExplicitPauseBtnAt = Date.now();
+            if (target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+              window.__tlLastPlayerTouchAt = Date.now();
+              if (e.isTrusted === true && isDedicatedWatchPage()) {
+                const { video } = getActivePlayerAndVideo();
+                if (isExplicitPlayPauseButton(target)) {
+                  if (video && video.paused) {
+                    window.__tlExplicitPlayTapAt = Date.now();
+                    userPausedWatchKey = '';
+                    window.__tlUserPausedWatchKey = '';
+                    window.__tlPipUserPaused = false;
+                  } else if (video && !video.paused) {
+                    lastExplicitPauseBtnAt = Date.now();
+                  }
                 }
               }
             }
@@ -3658,6 +3701,7 @@ class AdBlockEngine(
               return;
             }
             if (target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+              window.__tlLastPlayerTouchAt = Date.now();
               const clickedMinimizeBtn = target.closest(
                 'button[aria-label*="Minimize" i], button[aria-label*="Collapse" i], .player-minimize-button'
               );
@@ -3837,12 +3881,12 @@ class AdBlockEngine(
             attributeFilter: ['opened', 'open', 'hidden', 'style', 'class', 'aria-hidden', 'aria-expanded']
           });
 
-          // Fast lightweight settings-menu state check + low-overhead playback/ad safety net
+          // Lightweight settings-menu state check + playback/idle-fadeout safety net
           setInterval(() => {
             if (!document.hidden && isDedicatedWatchPage()) {
               reportVideoMenuState();
             }
-          }, 420);
+          }, 850);
           setInterval(() => {
             if (document.hidden) return;
             if (brandingDirty) {
@@ -3859,7 +3903,7 @@ class AdBlockEngine(
             reportVideoMetadata();
             reportPlaybackState();
             reportVideoMenuState();
-          }, 1250);
+          }, 1300);
 
           window.__tubeliteSyncAll();
           [60, 220, 600, 1400, 2600].forEach(ms => setTimeout(recolorYouTubeRedToBlue, ms));
@@ -4080,14 +4124,27 @@ class AdBlockEngine(
           const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
           const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
           if (!v) return false;
-          const dur = Number.isFinite(v.duration) ? v.duration : 0;
-          const cur = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+          const pDur = (p && typeof p.getDuration === 'function') ? p.getDuration() : NaN;
+          const dur = (Number.isFinite(pDur) && pDur > 0) ? pDur : (Number.isFinite(v.duration) ? v.duration : 0);
+          const pCur = (p && typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : NaN;
+          const cur = (Number.isFinite(pCur) && pCur >= 0) ? pCur : (Number.isFinite(v.currentTime) ? v.currentTime : 0);
           let target = Math.max(0, cur + ($deltaSeconds));
           if (dur > 1) target = Math.min(dur - 0.5, target);
           try {
+            window.__tlSeekGen = (window.__tlSeekGen || 0) + 1;
+            const gen = window.__tlSeekGen;
             if (p && typeof p.seekTo === 'function') {
               p.seekTo(target, true);
-            } else {
+              setTimeout(() => {
+                if (window.__tlSeekGen !== gen) return;
+                try {
+                  const nowCur = (typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : v.currentTime;
+                  if (Number.isFinite(nowCur) && Math.abs(nowCur - target) > 3.5 && v.readyState >= 1) {
+                    v.currentTime = target;
+                  }
+                } catch (_) {}
+              }, 160);
+            } else if (v.readyState >= 1) {
               v.currentTime = target;
             }
             if (window.TubeLiteBridge) {
@@ -4127,7 +4184,8 @@ class AdBlockEngine(
     }
 
     /**
-     * Applies scale + pan transform to the active video element without scaling player UI controls.
+     * Applies smooth GPU scale + pan transform to the active video element using cached bounds
+     * and zero root CSS variable invalidation so pinch & post-fill panning stay 60fps.
      */
     fun buildSetVideoZoomScript(
         scale: Float,
@@ -4141,95 +4199,120 @@ class AdBlockEngine(
         val animFlag = if (animated) "true" else "false"
         return """
         (function() {
-          const root = document.documentElement;
-          const s = Math.max(1.0, Math.min(4.0, $safeScale));
-          const px = $safeX;
-          const py = $safeY;
-          const active = s > 1.005 || Math.abs(px) > 0.001 || Math.abs(py) > 0.001;
-          const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-          const player = (fsEl && fsEl.tagName !== 'VIDEO' ? fsEl : null) ||
-            document.querySelector('#movie_player') ||
-            document.querySelector('.html5-video-player') ||
-            document.querySelector('ytm-player');
-          const videos = [];
-          const seen = new Set();
-          function pushVideo(el) {
-            if (el && el.tagName === 'VIDEO' && !seen.has(el)) {
-              seen.add(el);
-              videos.push(el);
-            }
-          }
-          if (fsEl && fsEl.tagName === 'VIDEO') pushVideo(fsEl);
-          if (player) {
-            pushVideo(player.querySelector('video.html5-main-video'));
-            player.querySelectorAll('video').forEach(pushVideo);
-          }
-          document.querySelectorAll('ytm-player video, #player-container-id video, #movie_player video, video.html5-main-video').forEach(pushVideo);
-          if (videos.length === 0) pushVideo(document.querySelector('video'));
-
-          if (!active) {
-            root.removeAttribute('data-tubelite-zoom-active');
-            root.removeAttribute('data-tubelite-zoom-animate');
-            root.style.setProperty('--tl-zoom-scale', '1');
-            root.style.setProperty('--tl-zoom-tx', '0px');
-            root.style.setProperty('--tl-zoom-ty', '0px');
-            for (let i = 0; i < videos.length; i++) {
-              try {
-                videos[i].style.removeProperty('transform');
-                videos[i].style.removeProperty('transform-origin');
-                videos[i].style.removeProperty('transition');
-              } catch (_) {}
-            }
-            return;
-          }
-
-          const video = videos[0] || null;
-          const host = fsEl || player || document.getElementById('player-container-id') || root;
-          const hostRect = host.getBoundingClientRect();
-          const hw = hostRect.width || window.innerWidth || 1;
-          const hh = hostRect.height || window.innerHeight || 1;
-          let vW = hw;
-          let vH = hh;
-          if (video) {
-            const cw = video.offsetWidth || video.clientWidth || hw;
-            const ch = video.offsetHeight || video.clientHeight || hh;
-            const nw = video.videoWidth || 0;
-            const nh = video.videoHeight || 0;
-            if (nw > 0 && nh > 0) {
-              const cAspect = cw / Math.max(1, ch);
-              const nAspect = nw / Math.max(1, nh);
-              if (cAspect > nAspect) {
-                vH = ch;
-                vW = ch * nAspect;
-              } else {
-                vW = cw;
-                vH = cw / nAspect;
+          if (typeof window.__tlApplyZoomFast !== 'function') {
+            window.__tlZoomState = window.__tlZoomState || {
+              videos: [],
+              player: null,
+              hw: 1,
+              hh: 1,
+              vW: 1,
+              vH: 1,
+              measuredAt: 0,
+              active: false
+            };
+            window.__tlApplyZoomFast = function(s, px, py, anim) {
+              const st = window.__tlZoomState;
+              const root = document.documentElement;
+              const now = Date.now();
+              const isActive = s > 1.005 || Math.abs(px) > 0.001 || Math.abs(py) > 0.001;
+              const stale = !st.videos.length || !st.videos[0] || !st.videos[0].isConnected || (now - st.measuredAt) > 450;
+              if (stale) {
+                const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+                const player = (fsEl && fsEl.tagName !== 'VIDEO' ? fsEl : null) ||
+                  document.querySelector('#movie_player') ||
+                  document.querySelector('.html5-video-player') ||
+                  document.querySelector('ytm-player');
+                const videos = [];
+                const seen = new Set();
+                function pushVideo(el) {
+                  if (el && el.tagName === 'VIDEO' && !seen.has(el)) {
+                    seen.add(el);
+                    videos.push(el);
+                  }
+                }
+                if (fsEl && fsEl.tagName === 'VIDEO') pushVideo(fsEl);
+                if (player) {
+                  pushVideo(player.querySelector('video.html5-main-video'));
+                  player.querySelectorAll('video').forEach(pushVideo);
+                }
+                document.querySelectorAll('ytm-player video, #player-container-id video, #movie_player video, video.html5-main-video').forEach(pushVideo);
+                if (videos.length === 0) pushVideo(document.querySelector('video'));
+                st.videos = videos;
+                st.player = player;
+                const video = videos[0] || null;
+                const host = fsEl || player || document.getElementById('player-container-id') || root;
+                const hostRect = host.getBoundingClientRect();
+                const hw = hostRect.width || window.innerWidth || 1;
+                const hh = hostRect.height || window.innerHeight || 1;
+                let vW = hw;
+                let vH = hh;
+                if (video) {
+                  const cw = video.offsetWidth || video.clientWidth || hw;
+                  const ch = video.offsetHeight || video.clientHeight || hh;
+                  const nw = video.videoWidth || 0;
+                  const nh = video.videoHeight || 0;
+                  if (nw > 0 && nh > 0) {
+                    const cAspect = cw / Math.max(1, ch);
+                    const nAspect = nw / Math.max(1, nh);
+                    if (cAspect > nAspect) {
+                      vH = ch;
+                      vW = ch * nAspect;
+                    } else {
+                      vW = cw;
+                      vH = cw / nAspect;
+                    }
+                  } else {
+                    vW = cw;
+                    vH = ch;
+                  }
+                }
+                st.hw = hw;
+                st.hh = hh;
+                st.vW = vW;
+                st.vH = vH;
+                st.measuredAt = now;
               }
-            } else {
-              vW = cw;
-              vH = ch;
-            }
+              const videos = st.videos;
+              if (!isActive) {
+                if (st.active) {
+                  st.active = false;
+                  root.removeAttribute('data-tubelite-zoom-active');
+                }
+                for (let i = 0; i < videos.length; i++) {
+                  try {
+                    videos[i].style.removeProperty('transform');
+                    videos[i].style.removeProperty('transform-origin');
+                    videos[i].style.removeProperty('transition');
+                    videos[i].style.removeProperty('will-change');
+                  } catch (_) {}
+                }
+                return;
+              }
+              if (!st.active) {
+                st.active = true;
+                root.setAttribute('data-tubelite-zoom-active', 'true');
+                if (st.player && st.player.style) {
+                  try { st.player.style.setProperty('overflow', 'hidden', 'important'); } catch (_) {}
+                }
+              }
+              const maxTx = Math.max(0, (st.vW * s - st.hw) / 2);
+              const maxTy = Math.max(0, (st.vH * s - st.hh) / 2);
+              const tx = Math.max(-maxTx, Math.min(maxTx, px * st.hw));
+              const ty = Math.max(-maxTy, Math.min(maxTy, py * st.hh));
+              const transformVal = 'translate3d(' + tx.toFixed(1) + 'px, ' + ty.toFixed(1) + 'px, 0) scale(' + s.toFixed(4) + ')';
+              const transVal = anim ? 'transform 0.18s cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+              for (let i = 0; i < videos.length; i++) {
+                const vStyle = videos[i].style;
+                if (vStyle) {
+                  vStyle.setProperty('transform-origin', 'center center', 'important');
+                  vStyle.setProperty('will-change', 'transform', 'important');
+                  vStyle.setProperty('transition', transVal, 'important');
+                  vStyle.setProperty('transform', transformVal, 'important');
+                }
+              }
+            };
           }
-          const maxTx = Math.max(0, (vW * s - hw) / 2);
-          const maxTy = Math.max(0, (vH * s - hh) / 2);
-          const tx = Math.max(-maxTx, Math.min(maxTx, px * hw));
-          const ty = Math.max(-maxTy, Math.min(maxTy, py * hh));
-          const transformVal = 'translate3d(' + tx.toFixed(1) + 'px, ' + ty.toFixed(1) + 'px, 0) scale(' + s.toFixed(3) + ')';
-          root.setAttribute('data-tubelite-zoom-active', 'true');
-          root.setAttribute('data-tubelite-zoom-animate', $animFlag ? 'true' : 'false');
-          root.style.setProperty('--tl-zoom-scale', s.toFixed(3));
-          root.style.setProperty('--tl-zoom-tx', tx.toFixed(1) + 'px');
-          root.style.setProperty('--tl-zoom-ty', ty.toFixed(1) + 'px');
-          if (player && player.style) {
-            try { player.style.setProperty('overflow', 'hidden', 'important'); } catch (_) {}
-          }
-          for (let i = 0; i < videos.length; i++) {
-            try {
-              videos[i].style.setProperty('transform-origin', 'center center', 'important');
-              videos[i].style.setProperty('transition', $animFlag ? 'transform 0.16s cubic-bezier(0.2, 0, 0, 1)' : 'none', 'important');
-              videos[i].style.setProperty('transform', transformVal, 'important');
-            } catch (_) {}
-          }
+          window.__tlApplyZoomFast($safeScale, $safeX, $safeY, $animFlag);
         })();
         """.trimIndent()
     }
@@ -4275,36 +4358,39 @@ class AdBlockEngine(
           const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
           const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
           if (!v) return '0|0';
-          const cur = Number.isFinite(v.currentTime) ? Math.max(0, Math.round(v.currentTime)) : 0;
-          const dur = Number.isFinite(v.duration) ? Math.max(0, Math.round(v.duration)) : 0;
+          const pCur = (p && typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : NaN;
+          const pDur = (p && typeof p.getDuration === 'function') ? p.getDuration() : NaN;
+          const curRaw = (Number.isFinite(pCur) && pCur >= 0) ? pCur : v.currentTime;
+          const durRaw = (Number.isFinite(pDur) && pDur > 0) ? pDur : v.duration;
+          const cur = Number.isFinite(curRaw) ? Math.max(0, Math.round(curRaw)) : 0;
+          const dur = Number.isFinite(durRaw) ? Math.max(0, Math.round(durRaw)) : 0;
           return cur + '|' + dur;
         })();
         """.trimIndent()
     }
 
     /**
-     * Wakes YouTube's native player controls/scrubber bar and returns live 'currentSec|durationSec'.
+     * Reads exact live 'currentSec|durationSec' at the start of a horizontal scrub and arms a safety auto-clear timer.
      */
     fun buildBeginNativeScrubScript(): String {
         return """
         (function() {
           try {
+            window.__tlLastPlayerTouchAt = Date.now();
+            if (window.__tlScrubExpireTimer) clearTimeout(window.__tlScrubExpireTimer);
             document.documentElement.setAttribute('data-tubelite-native-scrub', 'true');
+            window.__tlScrubExpireTimer = setTimeout(() => {
+              document.documentElement.removeAttribute('data-tubelite-native-scrub');
+            }, 3500);
             const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
-            if (p) {
-              if (p.classList) {
-                p.classList.remove('ytp-autohide');
-                p.classList.remove('ytp-hide-controls');
-              }
-              if (typeof p.showControls === 'function') p.showControls();
-              if (typeof p.wakeUpControls === 'function') p.wakeUpControls();
-            }
-            const cc = document.querySelector('ytm-custom-control');
-            if (cc && cc.classList) cc.classList.remove('fadeout');
             const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
             if (!v) return '0|0';
-            const cur = Number.isFinite(v.currentTime) ? Math.max(0, Math.round(v.currentTime)) : 0;
-            const dur = Number.isFinite(v.duration) ? Math.max(0, Math.round(v.duration)) : 0;
+            const pCur = (p && typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : NaN;
+            const pDur = (p && typeof p.getDuration === 'function') ? p.getDuration() : NaN;
+            const curRaw = (Number.isFinite(pCur) && pCur >= 0) ? pCur : v.currentTime;
+            const durRaw = (Number.isFinite(pDur) && pDur > 0) ? pDur : v.duration;
+            const cur = Number.isFinite(curRaw) ? Math.max(0, Math.round(curRaw)) : 0;
+            const dur = Number.isFinite(durRaw) ? Math.max(0, Math.round(durRaw)) : 0;
             return cur + '|' + dur;
           } catch (_) {
             return '0|0';
@@ -4314,43 +4400,20 @@ class AdBlockEngine(
     }
 
     /**
-     * Moves YouTube's native progress bar/scrubber directly to [targetSeconds] during a live horizontal drag.
+     * Lightweight preview scrub refresh (keeps progress bar awake cleanly during drag without thrashing MSE).
      */
     fun buildPreviewNativeScrubScript(targetSeconds: Int): String {
         val safeSec = targetSeconds.coerceAtLeast(0)
         return """
         (function() {
           try {
+            window.__tlLastPlayerTouchAt = Date.now();
+            if (window.__tlScrubExpireTimer) clearTimeout(window.__tlScrubExpireTimer);
             document.documentElement.setAttribute('data-tubelite-native-scrub', 'true');
-            const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
-            const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
-            if (p) {
-              if (p.classList) {
-                p.classList.remove('ytp-autohide');
-                p.classList.remove('ytp-hide-controls');
-              }
-              if (typeof p.wakeUpControls === 'function') p.wakeUpControls();
-            }
-            const cc = document.querySelector('ytm-custom-control');
-            if (cc && cc.classList) cc.classList.remove('fadeout');
-            if (!v) return false;
-            const dur = Number.isFinite(v.duration) ? v.duration : 0;
-            let target = Math.max(0, $safeSec);
-            if (dur > 1) target = Math.min(dur - 0.3, target);
-            if (p && typeof p.seekTo === 'function') {
-              p.seekTo(target, true);
-            }
-            if (v.readyState >= 1) {
-              v.currentTime = target;
-              try {
-                v.dispatchEvent(new Event('seeking'));
-                v.dispatchEvent(new Event('timeupdate'));
-              } catch (_) {}
-            }
-            if (window.TubeLiteBridge) {
-              window.TubeLiteBridge.reportPlaybackProgress(location.href, target, dur);
-            }
-            return true;
+            window.__tlScrubExpireTimer = setTimeout(() => {
+              document.documentElement.removeAttribute('data-tubelite-native-scrub');
+            }, 2000);
+            return $safeSec >= 0;
           } catch (_) {
             return false;
           }
@@ -4359,26 +4422,42 @@ class AdBlockEngine(
     }
 
     /**
-     * Finalizes native horizontal scrubbing: commits [targetSeconds] if provided and releases control lock.
+     * Finalizes horizontal scrubbing: commits ONE clean seek to [targetSeconds], releases scrub lock,
+     * and schedules controls/timer/extender autohide when playing.
      */
     fun buildEndNativeScrubScript(targetSeconds: Int?): String {
         val targetLiteral = targetSeconds?.coerceAtLeast(0)?.toString() ?: "null"
         return """
         (function() {
           try {
+            if (window.__tlScrubExpireTimer) {
+              clearTimeout(window.__tlScrubExpireTimer);
+              window.__tlScrubExpireTimer = null;
+            }
+            document.documentElement.removeAttribute('data-tubelite-native-scrub');
             const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
             const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
             const explicitTarget = $targetLiteral;
             if (v && explicitTarget !== null) {
-              const dur = Number.isFinite(v.duration) ? v.duration : 0;
+              const pDur = (p && typeof p.getDuration === 'function') ? p.getDuration() : NaN;
+              const dur = (Number.isFinite(pDur) && pDur > 0) ? pDur : (Number.isFinite(v.duration) ? v.duration : 0);
               let target = Math.max(0, explicitTarget);
               if (dur > 1) target = Math.min(dur - 0.3, target);
+              window.__tlSeekGen = (window.__tlSeekGen || 0) + 1;
+              const gen = window.__tlSeekGen;
               if (p && typeof p.seekTo === 'function') {
                 p.seekTo(target, true);
-              }
-              if (v.readyState >= 1) {
+                setTimeout(() => {
+                  if (window.__tlSeekGen !== gen) return;
+                  try {
+                    const nowCur = (typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : v.currentTime;
+                    if (Number.isFinite(nowCur) && Math.abs(nowCur - target) > 3.5 && v.readyState >= 1) {
+                      v.currentTime = target;
+                    }
+                  } catch (_) {}
+                }, 170);
+              } else if (v.readyState >= 1) {
                 v.currentTime = target;
-                try { v.dispatchEvent(new Event('timeupdate')); } catch (_) {}
               }
               if (window.TubeLiteBridge) {
                 window.TubeLiteBridge.reportPlaybackProgress(location.href, target, dur);
@@ -4393,10 +4472,20 @@ class AdBlockEngine(
                 }
               }
             }
-            if (p && typeof p.wakeUpControls === 'function') {
-              p.wakeUpControls();
-            }
-            document.documentElement.removeAttribute('data-tubelite-native-scrub');
+            window.__tlLastPlayerTouchAt = Date.now() - 2600;
+            setTimeout(() => {
+              try {
+                if (!v || v.paused || v.ended || document.hidden) return;
+                if (document.documentElement.getAttribute('data-tubelite-native-scrub') === 'true') return;
+                if ((Date.now() - (window.__tlLastPlayerTouchAt || 0)) < 1500) return;
+                const cc = document.querySelector('ytm-custom-control');
+                if (cc && cc.classList) cc.classList.add('fadeout');
+                if (p && p.classList) {
+                  if (typeof p.hideControls === 'function') p.hideControls();
+                  p.classList.add('ytp-autohide');
+                }
+              } catch (_) {}
+            }, 1650);
             return true;
           } catch (_) {
             document.documentElement.removeAttribute('data-tubelite-native-scrub');
@@ -4407,7 +4496,7 @@ class AdBlockEngine(
     }
 
     /**
-     * Seeks the active player immediately to an absolute timestamp in seconds (used by horizontal swipe seek).
+     * Seeks the active player immediately to an absolute timestamp in seconds.
      */
     fun buildSeekAbsoluteScript(targetSeconds: Int): String {
         val safeSec = targetSeconds.coerceAtLeast(0)
@@ -4416,14 +4505,25 @@ class AdBlockEngine(
           const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
           const v = (p && (p.querySelector('video.html5-main-video') || p.querySelector('video'))) || document.querySelector('video');
           if (!v) return false;
-          const dur = Number.isFinite(v.duration) ? v.duration : 0;
+          const pDur = (p && typeof p.getDuration === 'function') ? p.getDuration() : NaN;
+          const dur = (Number.isFinite(pDur) && pDur > 0) ? pDur : (Number.isFinite(v.duration) ? v.duration : 0);
           let target = Math.max(0, $safeSec);
           if (dur > 1) target = Math.min(dur - 0.3, target);
           try {
+            window.__tlSeekGen = (window.__tlSeekGen || 0) + 1;
+            const gen = window.__tlSeekGen;
             if (p && typeof p.seekTo === 'function') {
               p.seekTo(target, true);
-            }
-            if (v.readyState >= 1) {
+              setTimeout(() => {
+                if (window.__tlSeekGen !== gen) return;
+                try {
+                  const nowCur = (typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : v.currentTime;
+                  if (Number.isFinite(nowCur) && Math.abs(nowCur - target) > 3.5 && v.readyState >= 1) {
+                    v.currentTime = target;
+                  }
+                } catch (_) {}
+              }, 170);
+            } else if (v.readyState >= 1) {
               v.currentTime = target;
             }
             if (window.TubeLiteBridge) {

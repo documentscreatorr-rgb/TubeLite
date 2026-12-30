@@ -315,14 +315,36 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Landscape playing video Zoom In / Zoom Out floating HUD (hidden) -->
+    <!-- Landscape playing video Zoom status HUD ("Zoom to fill" / "%") -->
     <include
         android:id="@+id/landscapeZoomHud"
         layout="@layout/layout_landscape_zoom_hud"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="16dp"
         android:elevation="28dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Lightweight horizontal swipe-to-seek preview pill (forward/rewind feedback without MSE stutter) -->
+    <TextView
+        android:id="@+id/tvSeekPreviewPill"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/bg_zoom_badge"
+        android:clickable="false"
+        android:elevation="29dp"
+        android:focusable="false"
+        android:paddingStart="14dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="6dp"
+        android:textColor="@color/yt_white"
+        android:textSize="13sp"
+        android:textStyle="bold"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"

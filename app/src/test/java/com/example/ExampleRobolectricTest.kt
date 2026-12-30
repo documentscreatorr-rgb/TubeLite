@@ -105,17 +105,19 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `landscape gesture controller renders vertical left brightness, vertical right volume boost, and silent live seek for native scrubber`() {
+    fun `landscape gesture controller renders vertical left brightness, vertical right volume boost, and waits for live anchor on forward seek`() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val inflater = LayoutInflater.from(activity)
         val brightnessBinding = LayoutVerticalGestureMeterBinding.inflate(inflater)
         val volumeBinding = LayoutVerticalGestureMeterBinding.inflate(inflater)
+        val seekPill = android.widget.TextView(activity).apply { visibility = View.GONE }
 
         val controller = LandscapeGestureController(
             context = activity,
             window = activity.window,
             brightnessBinding = brightnessBinding,
-            volumeBinding = volumeBinding
+            volumeBinding = volumeBinding,
+            seekPreviewPill = seekPill
         )
 
         controller.beginBrightnessGesture()
@@ -133,53 +135,109 @@ class ExampleRobolectricTest {
         assertTrue(volumeBinding.tvVerticalPercent.text.toString().endsWith("%"))
         assertTrue(volumeBinding.verticalTrackFill.layoutParams.height > 0)
 
-        controller.beginSeekGesture(currentSec = 60, durationSec = 300)
+        // Before live anchor arrives, forward swipe does NOT emit a bogus 0-anchored target
+        val sessionId = controller.beginSeekGesture(cachedSec = 0, cachedDurationSec = 0, anchorIsLive = false)
         assertFalse(brightnessBinding.verticalMeterRoot.isVisible)
         assertFalse(volumeBinding.verticalMeterRoot.isVisible)
+        assertEquals(null, controller.adjustSeekBy(totalDxNorm = 0.25f))
 
-        val target = controller.adjustSeekBy(totalDxNorm = 0.25f)
-        assertTrue(target > 60)
-        assertTrue(controller.shouldDispatchLiveSeek(target, nowMs = 1000L))
-        assertFalse(controller.shouldDispatchLiveSeek(target + 2, nowMs = 1020L))
-        assertTrue(controller.shouldDispatchLiveSeek(target + 5, nowMs = 1200L))
-        assertFalse(brightnessBinding.verticalMeterRoot.isVisible)
-        assertFalse(volumeBinding.verticalMeterRoot.isVisible)
+        // Once live anchor (180s / 600s) arrives, forward swipe advances cleanly ahead of 180s
+        assertEquals(null, controller.updateSeekAnchor(sessionId, liveCurrentSec = 180, liveDurationSec = 600))
+        val target = controller.adjustSeekBy(totalDxNorm = 0.25f)!!
+        assertTrue(target > 180)
+        assertTrue(seekPill.isVisible)
+        assertTrue(seekPill.text.toString().contains("+"))
 
         val committed = controller.finishSeekGesture(commit = true)
         assertEquals(target, committed)
     }
 
     @Test
-    fun `zoom controller keeps floating zoom HUD hidden without losing pinch zoom scale`() {
+    fun `zoom controller shows Zoom to fill then percentage above fill and unlocks pan only beyond fill`() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val zoomBinding = LayoutLandscapeZoomHudBinding.inflate(LayoutInflater.from(activity))
+        val applied = mutableListOf<Triple<Float, Float, Float>>()
         val controller = LandscapeZoomController(
             binding = zoomBinding,
-            onApplyZoomToWeb = { _, _, _, _ -> },
+            onApplyZoomToWeb = { s, px, py, _ -> applied.add(Triple(s, px, py)) },
             onQueryFillScale = { cb -> cb(1.30f) }
         )
         controller.setup()
         assertFalse(zoomBinding.zoomHudRoot.isVisible)
         assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
 
-        controller.activate(showHudImmediately = true)
-        controller.applyPinchScaleFactor(1.5f)
-        assertFalse(zoomBinding.zoomHudRoot.isVisible)
-        assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
-        assertTrue(controller.scale > 1.4f)
+        controller.activate(showHudImmediately = false)
+        // Zoom to fill (~1.30f): shows "Zoom to fill" badge and blocks panning
+        controller.applyPinchScaleFactor(1.30f)
+        assertTrue(zoomBinding.zoomHudRoot.isVisible)
+        assertTrue(zoomBinding.tvZoomStatusBadge.isVisible)
+        assertEquals(activity.getString(R.string.zoom_badge_to_fill), zoomBinding.tvZoomStatusBadge.text.toString())
 
-        controller.onSurfaceTouched()
-        assertFalse(zoomBinding.zoomHudRoot.isVisible)
+        applied.clear()
+        controller.applyPanDelta(0.25f, 0.25f)
+        assertTrue("Panning must stay locked at or below Zoom-to-fill", applied.isEmpty())
+
+        // Zoom beyond fill (1.30 * 1.30 = 1.69 -> 169%): shows percentage and unlocks panning
+        controller.applyPinchScaleFactor(1.30f)
+        assertTrue(zoomBinding.tvZoomStatusBadge.isVisible)
+        assertEquals("169%", zoomBinding.tvZoomStatusBadge.text.toString())
+
+        applied.clear()
+        controller.applyPanDelta(0.15f, -0.10f)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, applied.size)
+        assertTrue(applied.first().second != 0f)
+        assertTrue(applied.first().third != 0f)
 
         controller.setHudSuppressed(true)
         assertFalse(zoomBinding.zoomHudRoot.isVisible)
         assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
-        assertTrue(controller.scale > 1.4f)
+    }
 
-        controller.setHudSuppressed(false)
-        controller.onSurfaceTouched()
-        assertFalse(zoomBinding.zoomHudRoot.isVisible)
-        assertFalse(zoomBinding.tvZoomStatusBadge.isVisible)
+    @Test
+    fun `zoomable layout blocks 1-finger pan until zoomed strictly past fill scale`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        var currentScale = 1.30f
+        var panCalls = 0
+        var seekCalls = 0
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = true
+            landscapeGesturesEnabled = true
+            seekGestureEnabled = true
+            currentScaleProvider = { currentScale }
+            fillScaleProvider = { 1.30f }
+        }
+        container.addView(FrameLayout(activity), FrameLayout.LayoutParams(1000, 500))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1000, 500)
+        container.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() = Unit
+            override fun onPinchScale(scaleFactor: Float) = Unit
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) { panCalls++ }
+            override fun onGestureEnd() = Unit
+            override fun onSeekGestureDelta(totalDxNorm: Float) { seekCalls++ }
+        }
+
+        val t = SystemClock.uptimeMillis()
+        // At exactly fillScale (1.30f), horizontal swipe seeks and does NOT pan
+        container.onInterceptTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 400f, 250f, 0))
+        container.onInterceptTouchEvent(MotionEvent.obtain(t, t + 30, MotionEvent.ACTION_MOVE, 560f, 252f, 0))
+        container.onTouchEvent(MotionEvent.obtain(t, t + 60, MotionEvent.ACTION_UP, 560f, 252f, 0))
+        assertEquals(0, panCalls)
+        assertTrue(seekCalls > 0)
+
+        // Zoomed past fill (1.65f > 1.30f + 0.03f): 1-finger drag pans smoothly
+        currentScale = 1.65f
+        seekCalls = 0
+        container.onInterceptTouchEvent(MotionEvent.obtain(t + 200, t + 200, MotionEvent.ACTION_DOWN, 400f, 250f, 0))
+        assertTrue(container.onInterceptTouchEvent(MotionEvent.obtain(t + 200, t + 230, MotionEvent.ACTION_MOVE, 560f, 290f, 0)))
+        container.onTouchEvent(MotionEvent.obtain(t + 200, t + 250, MotionEvent.ACTION_MOVE, 600f, 310f, 0))
+        container.onTouchEvent(MotionEvent.obtain(t + 200, t + 280, MotionEvent.ACTION_UP, 600f, 310f, 0))
+        assertTrue(panCalls > 0)
+        assertEquals(0, seekCalls)
     }
 
     @Test

@@ -147,17 +147,19 @@ class AdBlockEngineTest {
     }
 
     @Test
-    fun `native scrub scripts wake controls move native timeline and clean up on release`() {
+    fun `native scrub scripts read live time set safety expire and commit clean seek with autohide on release`() {
         val engine = AdBlockEngine(isEnabled = true)
         val begin = engine.buildBeginNativeScrubScript()
         val preview = engine.buildPreviewNativeScrubScript(95)
         val end = engine.buildEndNativeScrubScript(95)
 
-        assertTrue(begin.contains("wakeUpControls"))
+        assertTrue(begin.contains("p.getCurrentTime"))
         assertTrue(begin.contains("data-tubelite-native-scrub"))
-        assertTrue(preview.contains("p.seekTo(target, true)"))
-        assertTrue(preview.contains("new Event('timeupdate')"))
+        assertTrue(begin.contains("__tlScrubExpireTimer"))
+        assertTrue(preview.contains("data-tubelite-native-scrub"))
         assertTrue(end.contains("removeAttribute('data-tubelite-native-scrub')"))
         assertTrue(end.contains("const explicitTarget = 95"))
+        assertTrue(end.contains("p.seekTo(target, true)"))
+        assertTrue(end.contains("fadeout"))
     }
 }

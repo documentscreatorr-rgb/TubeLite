@@ -9,7 +9,7 @@
     android:orientation="vertical"
     android:visibility="gone">
 
-    <!-- Translucent floating Zoom control pill at top-center of landscape video -->
+    <!-- Translucent floating Zoom control pill (kept hidden cleanly in favor of badge) -->
     <LinearLayout
         android:id="@+id/zoomControlPill"
         android:layout_width="wrap_content"
@@ -18,7 +18,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="4dp"
-        android:paddingEnd="4dp">
+        android:paddingEnd="4dp"
+        android:visibility="gone">
 
         <ImageButton
             android:id="@+id/btnZoomOut"
@@ -56,19 +57,20 @@
             app:tint="@color/yt_white" />
     </LinearLayout>
 
-    <!-- Transient zoom status feedback badge ("Zoomed to fill • 1.25x" / "Original • 1.0x") -->
+    <!-- Transient zoom status feedback badge ("Zoom to fill" / "165%" / "Original • 100%") -->
     <TextView
         android:id="@+id/tvZoomStatusBadge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
         android:background="@drawable/bg_zoom_badge"
-        android:paddingStart="12dp"
-        android:paddingTop="5dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="5dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:paddingStart="14dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="6dp"
         android:textColor="@color/yt_white"
-        android:textSize="12sp"
+        android:textSize="13sp"
         android:textStyle="bold"
         android:visibility="gone" />
 </LinearLayout>
