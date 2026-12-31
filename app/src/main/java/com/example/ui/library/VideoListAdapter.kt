@@ -134,9 +134,10 @@ class VideoListAdapter(
                 }
                 VideoEntity.DOWNLOAD_STATUS_MUXING -> {
                     binding.downloadProgressBar.visibility = View.VISIBLE
-                    binding.downloadProgressBar.isIndeterminate = true
+                    binding.downloadProgressBar.isIndeterminate = false
+                    binding.downloadProgressBar.progress = 99
                     binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.opt_blue_fg))
-                    binding.tvSavedTime.text = ctx.getString(R.string.download_status_muxing, quality)
+                    binding.tvSavedTime.text = ctx.getString(R.string.download_status_downloading_pct, 99)
                 }
                 VideoEntity.DOWNLOAD_STATUS_PAUSED -> {
                     binding.downloadProgressBar.visibility = View.VISIBLE

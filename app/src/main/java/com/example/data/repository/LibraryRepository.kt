@@ -467,7 +467,7 @@ class LibraryRepository(
             LibraryTab.BOOKMARKS -> existing.copy(isBookmark = false, bookmarkedAt = 0L)
             LibraryTab.DOWNLOADS -> {
                 if (existing.localFilePath.isNotBlank()) {
-                    runCatching { java.io.File(existing.localFilePath).delete() }
+                    com.example.download.VideoDownloadManager.deleteOfflineAssetsForFile(existing.localFilePath)
                 }
                 existing.copy(
                     isDownload = false,
@@ -494,7 +494,7 @@ class LibraryRepository(
             LibraryTab.DOWNLOADS -> {
                 videoDao.getAllDownloads().forEach { item ->
                     if (item.localFilePath.isNotBlank()) {
-                        runCatching { java.io.File(item.localFilePath).delete() }
+                        com.example.download.VideoDownloadManager.deleteOfflineAssetsForFile(item.localFilePath)
                     }
                 }
                 videoDao.clearDownloadFlags()

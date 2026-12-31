@@ -942,8 +942,60 @@ class ExampleRobolectricTest {
             assertEquals("Offline Test Clip", titleView.text.toString())
             playerController.pause().stop().destroy()
 
+            val audioFile = java.io.File(app.downloadManager.offlineVideosDir, "video_$videoId.audio.m4a")
+            audioFile.writeBytes(ByteArray(2048) { 0x1B })
+            assertEquals(audioFile, com.example.download.VideoDownloadManager.findCompanionAudioFile(tempFile))
+
             app.repository.removeFromTab(videoId, com.example.data.repository.LibraryTab.DOWNLOADS)
             assertFalse(tempFile.exists())
+            assertFalse(audioFile.exists())
         }
+    }
+
+    @Test
+    fun `tapping an active download in Library Downloads opens video via host instead of pausing`() {
+        val mainController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainActivity = mainController.get()
+        val openedUrls = mutableListOf<String>()
+
+        val libraryFragment = com.example.ui.library.LibraryFragment()
+        mainActivity.supportFragmentManager.beginTransaction()
+            .replace(R.id.libraryContainer, libraryFragment, com.example.ui.library.LibraryFragment.TAG)
+            .commitNow()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val hostField = com.example.ui.library.LibraryFragment::class.java.getDeclaredField("host").apply {
+            isAccessible = true
+        }
+        hostField.set(libraryFragment, object : com.example.ui.library.LibraryFragment.Host {
+            override fun onOpenVideoFromLibrary(url: String) { openedUrls.add(url) }
+            override fun onOpenInYoutubeFromLibrary(url: String) = Unit
+            override fun onShareVideoFromLibrary(url: String, title: String) = Unit
+            override fun onAdBlockSettingChanged(enabled: Boolean) = Unit
+            override fun onResetAdBlockCounter() = Unit
+            override fun onOpenSettings() = Unit
+        })
+
+        libraryFragment.selectTab(com.example.data.repository.LibraryTab.DOWNLOADS)
+        val activeItem = com.example.data.local.VideoEntity(
+            videoId = "vid_active_1",
+            url = "https://m.youtube.com/watch?v=vid_active_1",
+            title = "Active Download Video",
+            channelName = "Channel",
+            thumbnailUrl = "",
+            isDownload = true,
+            downloadQuality = "720p",
+            downloadStatus = com.example.data.local.VideoEntity.DOWNLOAD_STATUS_DOWNLOADING,
+            downloadProgress = 42
+        )
+
+        val clickMethod = com.example.ui.library.LibraryFragment::class.java.getDeclaredMethod(
+            "handleVideoItemClick",
+            com.example.data.local.VideoEntity::class.java
+        ).apply { isAccessible = true }
+        clickMethod.invoke(libraryFragment, activeItem)
+
+        assertEquals(listOf("https://m.youtube.com/watch?v=vid_active_1"), openedUrls)
+        mainController.pause().stop().destroy()
     }
 }

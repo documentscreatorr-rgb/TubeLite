@@ -30,6 +30,9 @@ class VideoDownloadService : Service() {
     private lateinit var downloadManager: VideoDownloadManager
     private lateinit var notificationManager: NotificationManager
 
+    @Volatile
+    private var latestStartId: Int = 0
+
     override fun onCreate() {
         super.onCreate()
         downloadManager = (application as TubeLiteApp).downloadManager
@@ -38,6 +41,7 @@ class VideoDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         when (intent?.action) {
             ACTION_START_DOWNLOAD -> {
                 val videoId = intent.getStringExtra(EXTRA_VIDEO_ID).orEmpty()
@@ -58,7 +62,8 @@ class VideoDownloadService : Service() {
                     indeterminate = true
                 )
 
-                val job = serviceScope.launch {
+                var generation = 0L
+                val job = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                     concurrencySemaphore.withPermit {
                         val result = downloadManager.executeDownloadTask(
                             videoId = videoId,
@@ -66,6 +71,7 @@ class VideoDownloadService : Service() {
                             initialTitle = title,
                             initialChannel = channelName,
                             quality = quality,
+                            generation = generation,
                             onNotificationProgress = { curTitle, progress, done, total, indet ->
                                 promoteToForeground(
                                     title = curTitle,
@@ -77,20 +83,25 @@ class VideoDownloadService : Service() {
                             }
                         )
                         if (result.isSuccess) {
-                            postCompletedNotification(videoId, title.ifBlank { getString(R.string.default_video_title) }, quality)
+                            postCompletedNotification(
+                                videoId,
+                                title.ifBlank { getString(R.string.default_video_title) },
+                                quality
+                            )
                         }
                     }
                 }
-                downloadManager.registerJob(videoId, job)
+                generation = downloadManager.registerJob(videoId, job)
                 job.invokeOnCompletion {
                     downloadManager.unregisterJob(videoId, job)
                     stopIfIdle()
                 }
+                job.start()
             }
 
             ACTION_PAUSE_ALL -> {
                 downloadManager.pauseAllActiveFromTimeout()
-                stopSelf()
+                stopIfIdle()
             }
 
             else -> {
@@ -101,9 +112,8 @@ class VideoDownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        // Android 15+ dataSync FGS timeout compliance: save progress as paused and stop cleanly.
         downloadManager.pauseAllActiveFromTimeout()
-        stopSelf()
+        stopSelfResult(startId)
     }
 
     override fun onDestroy() {
@@ -121,7 +131,7 @@ class VideoDownloadService : Service() {
                 @Suppress("DEPRECATION")
                 stopForeground(true)
             }
-            stopSelf()
+            stopSelfResult(latestStartId)
         }
     }
 

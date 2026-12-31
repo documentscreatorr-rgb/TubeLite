@@ -26,7 +26,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.R
 import com.example.TubeLiteApp
@@ -297,10 +300,12 @@ class OfflinePlayerActivity : AppCompatActivity() {
             currentVideo = entity
             binding.errorOverlay.isVisible = false
             binding.tvVideoTitle.text = entity.title.ifBlank { getString(R.string.default_video_title) }
+            val videoFile = File(entity.localFilePath)
+            val companionAudio = VideoDownloadManager.findCompanionAudioFile(videoFile)
             val sizeLabel = if (entity.totalBytes > 0L) {
                 VideoDownloadManager.formatBytes(entity.totalBytes)
             } else {
-                VideoDownloadManager.formatBytes(File(entity.localFilePath).length())
+                VideoDownloadManager.formatBytes(videoFile.length() + (companionAudio?.length() ?: 0L))
             }
             val metaParts = buildList {
                 if (entity.channelName.isNotBlank()) add(entity.channelName)
@@ -314,9 +319,11 @@ class OfflinePlayerActivity : AppCompatActivity() {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun initExoPlayer(entity: VideoEntity) {
         releasePlayer()
-        val file = File(entity.localFilePath)
+        val videoFile = File(entity.localFilePath)
+        val companionAudio = VideoDownloadManager.findCompanionAudioFile(videoFile)
         val exo = ExoPlayer.Builder(this).build().also { instance ->
             player = instance
             binding.playerView.player = instance
@@ -356,8 +363,15 @@ class OfflinePlayerActivity : AppCompatActivity() {
                     showMissingFileError(error.localizedMessage ?: getString(R.string.msg_offline_file_missing))
                 }
             })
-            val mediaItem = MediaItem.fromUri(Uri.fromFile(file))
-            instance.setMediaItem(mediaItem)
+            if (companionAudio != null && companionAudio.exists()) {
+                val dsFactory = DefaultDataSource.Factory(this)
+                val progressiveFactory = ProgressiveMediaSource.Factory(dsFactory)
+                val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(videoFile)))
+                val audioSource = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(companionAudio)))
+                instance.setMediaSource(MergingMediaSource(true, videoSource, audioSource))
+            } else {
+                instance.setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
+            }
             instance.prepare()
             instance.playWhenReady = true
         }
