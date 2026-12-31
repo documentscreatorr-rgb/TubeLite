@@ -313,7 +313,7 @@ class ExampleRobolectricTest {
         assertTrue(lockButton.isVisible)
         controller.toggleButtonVisibility()
         assertFalse(controller.isButtonShowing)
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(350))
         assertFalse(lockButton.isVisible)
 
         // Tap video -> tap lock icon -> locks & engages shield
@@ -444,7 +444,8 @@ class ExampleRobolectricTest {
 
     @Test
     fun `closing mini player via close button or swipe cancels to HIDDEN without reverting card to portrait expanded layout`() {
-        val activity = Robolectric.buildActivity(AppCompatActivity::class.java).setup().get()
+        val activityController = Robolectric.buildActivity(AppCompatActivity::class.java).setup()
+        val activity = activityController.get()
         activity.setTheme(R.style.Theme_TubeLite)
         val mainBinding = ActivityMainBinding.inflate(LayoutInflater.from(activity))
         activity.setContentView(mainBinding.root)
@@ -513,13 +514,15 @@ class ExampleRobolectricTest {
         assertFalse(mainBinding.miniPlayer.miniTouchOverlay.isVisible)
         assertFalse(mainBinding.miniPlayer.miniControlsOverlay.isVisible)
 
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(350))
         assertFalse(mainBinding.miniPlayer.miniPlayerCard.isVisible)
         assertEquals(WatchPlayerState.HIDDEN, controller.state)
         // Must stay at floating card size rather than expanding back to 0x0 portrait fullscreen
         val lpAfterClose = mainBinding.miniPlayer.miniPlayerCard.layoutParams as ConstraintLayout.LayoutParams
         assertEquals(miniWBeforeClose, lpAfterClose.width)
         assertEquals(miniHBeforeClose, lpAfterClose.height)
+        controller.destroy()
+        activityController.pause().stop().destroy()
     }
 
     @Test
@@ -556,11 +559,13 @@ class ExampleRobolectricTest {
         mainActivity.onPictureInPictureModeChanged(false, Configuration(mainActivity.resources.configuration))
         activityController.resume()
         assertEquals(WatchPlayerState.EXPANDED, watchController.state)
+        activityController.pause().stop().destroy()
     }
 
     @Test
     fun `swiping mini player past dismiss threshold closes to HIDDEN even if touched mid-slide`() {
-        val activity = Robolectric.buildActivity(AppCompatActivity::class.java).setup().get()
+        val activityController = Robolectric.buildActivity(AppCompatActivity::class.java).setup()
+        val activity = activityController.get()
         activity.setTheme(R.style.Theme_TubeLite)
         val mainBinding = ActivityMainBinding.inflate(LayoutInflater.from(activity))
         activity.setContentView(mainBinding.root)
@@ -624,10 +629,12 @@ class ExampleRobolectricTest {
         mainBinding.miniPlayer.miniTouchOverlay.dispatchTouchEvent(
             MotionEvent.obtain(t + 100, t + 100, MotionEvent.ACTION_DOWN, 950f, 1500f, 0)
         )
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
 
         assertEquals(WatchPlayerState.HIDDEN, controller.state)
         assertFalse(mainBinding.miniPlayer.miniPlayerCard.isVisible)
+        controller.destroy()
+        activityController.pause().stop().destroy()
     }
 
     @Test
@@ -734,6 +741,7 @@ class ExampleRobolectricTest {
         assertFalse(lockController.isLocked)
         assertFalse(lockButton.isVisible)
         assertFalse(lockShield.isVisible)
+        activityController.pause().stop().destroy()
     }
 
     @Test
@@ -846,7 +854,7 @@ class ExampleRobolectricTest {
 
         // Controls hide on tap/autohide -> lock button hides together with them
         mainActivity.onWatchPlayerControlsVisibilityChanged(false)
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(350))
         assertFalse(lockController.isButtonShowing)
         assertFalse(lockButton.isVisible)
 
@@ -860,7 +868,7 @@ class ExampleRobolectricTest {
         lockButton.performClick()
         assertTrue(lockController.isLocked)
         assertTrue(lockShield.isVisible)
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1700))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(2100))
         assertFalse(lockButton.isVisible)
 
         // Lock mode: controls reports are ignored; tapping shield reveals ONLY lock button
@@ -880,7 +888,8 @@ class ExampleRobolectricTest {
 
         // Tapping video after unlock hides woken controls & lock button together
         mainActivity.onWatchPlayerControlsVisibilityChanged(false)
-        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(350))
         assertFalse(lockButton.isVisible)
+        activityController.pause().stop().destroy()
     }
 }

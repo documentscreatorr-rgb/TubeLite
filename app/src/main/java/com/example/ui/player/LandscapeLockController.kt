@@ -104,7 +104,7 @@ class LandscapeLockController(
     }
 
     private fun revealButton() {
-        lockButton.animate().cancel()
+        lockButton.animate().setListener(null).withEndAction(null).cancel()
         if (!lockButton.isVisible) {
             lockButton.alpha = 0f
             lockButton.isVisible = true
@@ -122,7 +122,7 @@ class LandscapeLockController(
         handler.removeCallbacks(hideRunnable)
         isButtonShowing = false
         if (!lockButton.isVisible) return
-        lockButton.animate().cancel()
+        lockButton.animate().setListener(null).withEndAction(null).cancel()
         lockButton.animate()
             .alpha(0f)
             .setDuration(180L)
@@ -138,7 +138,7 @@ class LandscapeLockController(
     fun hideButtonImmediately() {
         handler.removeCallbacks(hideRunnable)
         isButtonShowing = false
-        lockButton.animate().cancel()
+        lockButton.animate().setListener(null).withEndAction(null).cancel()
         lockButton.isVisible = false
         lockButton.alpha = 1f
     }
