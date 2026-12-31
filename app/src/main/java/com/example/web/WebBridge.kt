@@ -27,7 +27,6 @@ class WebBridge(
         fun onVideoMenuOpenChanged(isOpen: Boolean) {}
         fun onSimulatedFullscreenChanged(isFullscreen: Boolean) {}
         fun onScrubberTouchActiveChanged(active: Boolean) {}
-        fun onPlayerControlsVisibilityChanged(visible: Boolean) {}
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -147,11 +146,6 @@ class WebBridge(
     @JavascriptInterface
     fun setScrubberTouchActive(active: Boolean) {
         mainHandler.post { listener.onScrubberTouchActiveChanged(active) }
-    }
-
-    @JavascriptInterface
-    fun setPlayerControlsVisible(visible: Boolean) {
-        mainHandler.post { listener.onPlayerControlsVisibilityChanged(visible) }
     }
 
     companion object {

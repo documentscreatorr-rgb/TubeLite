@@ -63,19 +63,6 @@ class LandscapeLockController(
         }
     }
 
-    /**
-     * Synchronizes lock button visibility 1:1 with the underlying player controls in unlocked mode.
-     * In locked mode, screen taps on [lockShield] control lock button visibility independently.
-     */
-    fun syncWithPlayerControls(controlsVisible: Boolean) {
-        if (!isAvailable || isLocked) return
-        if (controlsVisible) {
-            showButtonIndefinitely()
-        } else {
-            hideButtonSmoothly()
-        }
-    }
-
     fun toggleButtonVisibility() {
         if (!isAvailable && !isLocked) return
         if (isButtonShowing) {
@@ -88,17 +75,6 @@ class LandscapeLockController(
     fun showButtonTemporarily(autoHideMs: Long = AUTO_HIDE_MS) {
         if (!isAvailable && !isLocked) return
         handler.removeCallbacks(hideRunnable)
-        revealButton()
-        handler.postDelayed(hideRunnable, autoHideMs)
-    }
-
-    private fun showButtonIndefinitely() {
-        if (!isAvailable && !isLocked) return
-        handler.removeCallbacks(hideRunnable)
-        revealButton()
-    }
-
-    private fun revealButton() {
         isButtonShowing = true
         updateButtonUi()
         lockButton.animate().cancel()
@@ -113,6 +89,7 @@ class LandscapeLockController(
         } else {
             lockButton.alpha = 1f
         }
+        handler.postDelayed(hideRunnable, autoHideMs)
     }
 
     fun hideButtonSmoothly() {
@@ -172,7 +149,7 @@ class LandscapeLockController(
 
     companion object {
         private const val AUTO_HIDE_MS = 4000L
-        private const val LOCK_CONFIRM_HIDE_MS = 1500L
-        private const val UNLOCK_CONFIRM_HIDE_MS = 3500L
+        private const val LOCK_CONFIRM_HIDE_MS = 1800L
+        private const val UNLOCK_CONFIRM_HIDE_MS = 1300L
     }
 }
