@@ -109,6 +109,7 @@ class MainActivity :
     private var isSearchOverlayVisible = false
     private var isVideoPlaying = false
     private var isVideoSettingsOpen = false
+    private var wasLandscapeLockAvailable = false
     private lateinit var landscapeZoomController: LandscapeZoomController
     private lateinit var landscapeGestureController: LandscapeGestureController
     private lateinit var landscapeLockController: LandscapeLockController
@@ -1923,11 +1924,15 @@ class MainActivity :
         val inLandscapeMode = (isFullscreen || isLandscapeWatch) && !inPip
         val locked = ::landscapeLockController.isInitialized && landscapeLockController.isLocked
         val suppressedByMenu = isVideoSettingsOpen
+        val enteredLandscapeMode = !wasLandscapeLockAvailable && inLandscapeMode
+        wasLandscapeLockAvailable = inLandscapeMode
 
         if (::landscapeLockController.isInitialized) {
             landscapeLockController.setAvailability(inLandscapeMode)
             if (suppressedByMenu && !locked) {
                 landscapeLockController.hideButtonImmediately()
+            } else if (inLandscapeMode && (enteredLandscapeMode || showHudImmediately) && !locked) {
+                landscapeLockController.showButtonTemporarily()
             }
         }
 

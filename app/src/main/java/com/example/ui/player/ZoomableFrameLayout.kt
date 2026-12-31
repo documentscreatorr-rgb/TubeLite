@@ -70,6 +70,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     private var lastGestureY = 0f
     private var lastFocusX = 0f
     private var lastFocusY = 0f
+    private var hadMultiPointer = false
     private var velocityTracker: VelocityTracker? = null
 
     private fun isPanUnlocked(): Boolean {
@@ -156,9 +157,16 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (zoomEnabled && ev.actionMasked == MotionEvent.ACTION_UP && mode == GestureMode.NONE) {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            hadMultiPointer = false
+        } else if (ev.pointerCount > 1 || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            hadMultiPointer = true
+        }
+        val canNotifyTap = zoomEnabled || landscapeGesturesEnabled
+        if (canNotifyTap && !hadMultiPointer && ev.actionMasked == MotionEvent.ACTION_UP && mode == GestureMode.NONE) {
             val dist = hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble())
-            if (dist <= touchSlop) {
+            val tapSlop = maxOf(touchSlop, (16f * resources.displayMetrics.density).toInt())
+            if (dist <= tapSlop) {
                 listener?.onZoomSurfaceTouched()
             }
         }

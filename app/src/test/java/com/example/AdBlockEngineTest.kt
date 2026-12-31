@@ -274,4 +274,34 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("return afterKey !== beforeKey;"))
         assertTrue(watchScript.contains("(video.currentTime || 0) >= 0.25 && userPausedWatchKey === location.href"))
     }
+
+    @Test
+    fun `autoplay kickstart and feed enforcement never toggle autonav or corrupt MSE sources and menu climb stops at player chrome`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(playbackInFeedsEnabled = false),
+            isWatchWebView = true
+        )
+
+        // Play kickstart must never wildcard-match "Autoplay is on/off" inside player chrome
+        assertFalse(watchScript.contains("ytm-custom-control button[aria-label*=\"Play\" i]"))
+        assertTrue(watchScript.contains("!playLabel.includes('autoplay')"))
+        assertTrue(watchScript.contains("ytm-custom-control button[aria-label=\"Play\" i]"))
+
+        // Autoplay/autonav switches must not trigger player-menu timers or solid pill overlays
+        assertTrue(watchScript.contains("clickedSwitchControl"))
+        assertFalse(watchScript.contains("button[aria-label*=\"Autoplay\" i][aria-checked=\"true\"]"))
+        assertTrue(watchScript.contains(".ytp-autonav-toggle-button[aria-checked=\"true\"]::after"))
+
+        // Feed playback toggle must pause cleanly without stripping MSE blob src via removeAttribute('src')
+        assertFalse(watchScript.contains("removeAttribute('src')"))
+
+        // Landscape menu-surface climb must stop at player chrome wrappers and avoid broad list-item selectors
+        assertTrue(watchScript.contains("id === 'player-control-overlay'"))
+        assertTrue(watchScript.contains("tag === 'yt-player-controls-overlay'"))
+        assertTrue(watchScript.contains("tag === 'ytm-watch'"))
+        assertFalse(watchScript.contains("'yt-list-item-view-model',"))
+        assertTrue(watchScript.contains("st.pointerEvents === 'none'"))
+    }
 }

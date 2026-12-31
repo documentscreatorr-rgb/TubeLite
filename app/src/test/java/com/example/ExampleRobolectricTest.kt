@@ -629,4 +629,110 @@ class ExampleRobolectricTest {
         assertEquals(WatchPlayerState.HIDDEN, controller.state)
         assertFalse(mainBinding.miniPlayer.miniPlayerCard.isVisible)
     }
+
+    @Test
+    fun `zoomable layout fires onZoomSurfaceTouched on single tap in landscape but suppresses it after two-finger pinch`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = true
+            landscapeGesturesEnabled = true
+            seekGestureEnabled = true
+        }
+        container.addView(FrameLayout(activity), FrameLayout.LayoutParams(1200, 600))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1200, 600)
+
+        var surfaceTouches = 0
+        container.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() { surfaceTouches++ }
+            override fun onPinchScale(scaleFactor: Float) = Unit
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) = Unit
+            override fun onGestureEnd() = Unit
+        }
+
+        val t = SystemClock.uptimeMillis()
+        // 1. Single tap -> triggers onZoomSurfaceTouched() once on ACTION_UP
+        container.dispatchTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 600f, 300f, 0))
+        container.dispatchTouchEvent(MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_UP, 604f, 302f, 0))
+        assertEquals(1, surfaceTouches)
+
+        // 2. Multi-finger pinch followed by final single-finger ACTION_UP -> must NOT emit extra tap toggle
+        val pProps = arrayOf(
+            MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER },
+            MotionEvent.PointerProperties().apply { id = 1; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        )
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply { x = 520f; y = 300f; pressure = 1f; size = 1f },
+            MotionEvent.PointerCoords().apply { x = 680f; y = 300f; pressure = 1f; size = 1f }
+        )
+        container.dispatchTouchEvent(MotionEvent.obtain(t + 200, t + 200, MotionEvent.ACTION_DOWN, 520f, 300f, 0))
+        container.dispatchTouchEvent(
+            MotionEvent.obtain(
+                t + 200,
+                t + 220,
+                MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2,
+                pProps,
+                coords,
+                0, 0, 1f, 1f, 0, 0, 0, 0
+            )
+        )
+        container.dispatchTouchEvent(
+            MotionEvent.obtain(
+                t + 200,
+                t + 250,
+                MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                2,
+                pProps,
+                coords,
+                0, 0, 1f, 1f, 0, 0, 0, 0
+            )
+        )
+        val countBeforeFinalUp = surfaceTouches
+        container.dispatchTouchEvent(MotionEvent.obtain(t + 200, t + 280, MotionEvent.ACTION_UP, 520f, 300f, 0))
+        assertEquals(countBeforeFinalUp, surfaceTouches)
+    }
+
+    @Test
+    fun `entering fullscreen or landscape watch automatically reveals btnLandscapeLock and locks screen on click`() {
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainActivity = activityController.get()
+
+        val watchControllerField = MainActivity::class.java.getDeclaredField("watchMiniPlayerController").apply {
+            isAccessible = true
+        }
+        val watchController = watchControllerField.get(mainActivity) as WatchMiniPlayerController
+        val lockControllerField = MainActivity::class.java.getDeclaredField("landscapeLockController").apply {
+            isAccessible = true
+        }
+        val lockController = lockControllerField.get(mainActivity) as LandscapeLockController
+        val lockButton = mainActivity.findViewById<ImageButton>(R.id.btnLandscapeLock)
+        val lockShield = mainActivity.findViewById<View>(R.id.landscapeLockShield)
+
+        assertFalse(lockButton.isVisible)
+        assertFalse(lockShield.isVisible)
+
+        watchController.openVideo("https://m.youtube.com/watch?v=dQw4w9WgXcQ", startExpanded = true)
+        mainActivity.onWatchShowCustomView(FrameLayout(mainActivity), WebChromeClient.CustomViewCallback { })
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(lockController.isAvailable)
+        assertTrue(lockButton.isVisible)
+
+        // Tap lock button -> locks screen and shows touch shield
+        lockButton.performClick()
+        assertTrue(lockController.isLocked)
+        assertTrue(lockShield.isVisible)
+
+        // Exit fullscreen -> unlocks and hides both lock button and shield
+        mainActivity.onWatchHideCustomView()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(lockController.isAvailable)
+        assertFalse(lockController.isLocked)
+        assertFalse(lockButton.isVisible)
+        assertFalse(lockShield.isVisible)
+    }
 }
