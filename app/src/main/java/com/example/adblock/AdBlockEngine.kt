@@ -392,9 +392,8 @@ class AdBlockEngine(
                 ytm-feed-filter-chip-bar-renderer, .chip-bar-container, .feed-filter-chip-bar-container,
                 ytm-chip-bar-renderer, .rich-grid-chip-bar-wrapper, .chip-bar-wrapper, yt-chip-cloud-renderer,
                 ytm-related-chip-cloud-renderer, ytm-search-sub-menu-renderer, yt-search-sub-menu-renderer,
-                [class*="chip-bar" i], [class*="chip-bar" i] > div, [class*="filter-chip" i],
+                [class*="chip-bar" i], [class*="filter-chip" i],
                 [class*="sub-menu" i], [class*="subheader" i], [class*="sub-header" i],
-                ytm-feed-filter-chip-bar-renderer *, ytm-chip-bar-renderer *, ytm-search-sub-menu-renderer *,
                 ytm-watch-metadata, ytm-slim-video-metadata-section-renderer, #below, .watch-below-the-player {
                   background-color: $earlyBgHex !important;
                   background-image: none !important;
@@ -402,42 +401,20 @@ class AdBlockEngine(
                   border-bottom-color: transparent !important;
                   color: $earlyTextHex !important;
                 }
-                header,
                 body > header,
                 ytm-app > header,
                 body > #header,
                 ytm-app > #header,
                 body > .header,
                 ytm-app > .header,
-                .header-bar,
                 body > .header-container,
                 ytm-app > .header-container,
                 .topbar,
                 #topbar,
                 ytm-topbar,
                 yt-topbar,
-                ytm-header,
                 ytm-header-bar,
                 yt-header-bar,
-                yt-header-view-model,
-                ytm-search-header-renderer,
-                yt-search-header-renderer,
-                [id*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
-                [class*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
-                [class*="topbar" i]:not(#player-container-id):not(#player-container-id *),
-                [id*="topbar" i]:not(#player-container-id):not(#player-container-id *),
-                [class*="masthead" i]:not(#player-container-id):not(#player-container-id *),
-                [id*="masthead" i]:not(#player-container-id):not(#player-container-id *),
-                [class*="skeleton-header" i],
-                [class*="search-skeleton" i],
-                [class*="browse-skeleton" i],
-                #skeleton,
-                .search-skeleton,
-                .browse-skeleton,
-                .home-skeleton,
-                .shorts-skeleton,
-                .skeleton-header,
-                .skeleton-topbar,
                 ytm-mobile-topbar-renderer,
                 ytm-mobile-topbar-renderer *,
                 yt-mobile-topbar-renderer,
@@ -479,10 +456,11 @@ class AdBlockEngine(
                 ytm-smart-app-banner-renderer,
                 ytm-app-promo-banner-renderer,
                 .smart-app-banner,
+                .skeleton-header,
+                .skeleton-topbar,
                 .rich-grid-skeleton-header,
                 .chip-bar-skeleton,
-                .watch-skeleton-header,
-                .search-results-skeleton {
+                .watch-skeleton-header {
                   display: none !important;
                   visibility: hidden !important;
                   position: fixed !important;
@@ -572,14 +550,37 @@ class AdBlockEngine(
           }
           injectEarlyBlueThemeCss();
           try {
+            if (!window.__tlAttachShadowPatched && typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.attachShadow === 'function') {
+              window.__tlAttachShadowPatched = true;
+              const origAttachShadow = Element.prototype.attachShadow;
+              Element.prototype.attachShadow = function(init) {
+                const sr = origAttachShadow.apply(this, arguments);
+                try {
+                  const tag = (this.tagName || '').toUpperCase();
+                  if (tag === 'YTM-MOBILE-TOPBAR-RENDERER' || tag === 'YT-MOBILE-TOPBAR-RENDERER' ||
+                      tag === 'YTM-HEADER-BAR-RENDERER' || tag === 'YTM-SEARCH-BAR-RENDERER' ||
+                      tag === 'YTM-TOPBAR' || tag === 'YT-TOPBAR') {
+                    const s = document.createElement('style');
+                    s.textContent = ':host, * { display: none !important; height: 0 !important; box-shadow: none !important; }';
+                    sr.appendChild(s);
+                  } else if (tag === 'YTM-FEED-FILTER-CHIP-BAR-RENDERER' || tag === 'YTM-CHIP-BAR-RENDERER' ||
+                      tag === 'YTM-SEARCH-SUB-MENU-RENDERER' || tag === 'YT-SEARCH-SUB-MENU-RENDERER' ||
+                      tag === 'YT-CHIP-CLOUD-RENDERER') {
+                    const s = document.createElement('style');
+                    s.textContent = ':host { background-color: $earlyBgHex !important; background-image: none !important; box-shadow: none !important; border: none !important; }';
+                    sr.appendChild(s);
+                  }
+                } catch (_) {}
+                return sr;
+              };
+            }
+          } catch (_) {}
+          try {
             if (typeof MutationObserver === 'function') {
               const docStartObs = new MutationObserver(function() {
                 const st = document.getElementById('tubelite-docstart-blue-css');
                 if (!st || !st.parentNode || (document.head && document.head.lastElementChild !== st)) {
                   injectEarlyBlueThemeCss();
-                }
-                if (window.__tubeliteInitialized) {
-                  docStartObs.disconnect();
                 }
               });
               try {
@@ -593,16 +594,14 @@ class AdBlockEngine(
                   if (document.head) {
                     try {
                       docStartObs.disconnect();
-                      if (!window.__tubeliteInitialized) {
-                        docStartObs.observe(document.head, { childList: true, subtree: false });
-                      }
+                      docStartObs.observe(document.head, { childList: true, subtree: false });
                     } catch (_) {}
                   }
                 }, { once: true });
               }
               setTimeout(function() {
                 try { docStartObs.disconnect(); } catch (_) {}
-              }, 4500);
+              }, 8000);
             }
           } catch (_) {}
           if (typeof document !== 'undefined' && document.addEventListener) {
@@ -633,6 +632,7 @@ class AdBlockEngine(
                   if (isWatchOrShortsRoute() &&
                       window.__tlUserPausedWatchKey &&
                       window.__tlUserPausedWatchKey === location.href &&
+                      (this.currentTime || 0) >= 0.25 &&
                       !window.__tlWatchMiniActive &&
                       !window.__tlPipActive &&
                       !window.__tlIsAdShowing &&
@@ -1518,42 +1518,20 @@ class AdBlockEngine(
             }
 
             /* Hide mobile web topbar & loading progress bars so native TubeLite header is single and glitch-free */
-            header,
             body > header,
             ytm-app > header,
             body > #header,
             ytm-app > #header,
             body > .header,
             ytm-app > .header,
-            .header-bar,
             body > .header-container,
             ytm-app > .header-container,
             .topbar,
             #topbar,
             ytm-topbar,
             yt-topbar,
-            ytm-header,
             ytm-header-bar,
             yt-header-bar,
-            yt-header-view-model,
-            ytm-search-header-renderer,
-            yt-search-header-renderer,
-            [id*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
-            [class*="header-bar" i]:not(#player-container-id):not(#player-container-id *),
-            [class*="topbar" i]:not(#player-container-id):not(#player-container-id *),
-            [id*="topbar" i]:not(#player-container-id):not(#player-container-id *),
-            [class*="masthead" i]:not(#player-container-id):not(#player-container-id *),
-            [id*="masthead" i]:not(#player-container-id):not(#player-container-id *),
-            [class*="skeleton-header" i],
-            [class*="search-skeleton" i],
-            [class*="browse-skeleton" i],
-            #skeleton,
-            .search-skeleton,
-            .browse-skeleton,
-            .home-skeleton,
-            .shorts-skeleton,
-            .skeleton-header,
-            .skeleton-topbar,
             ytm-mobile-topbar-renderer,
             ytm-mobile-topbar-renderer *,
             yt-mobile-topbar-renderer,
@@ -1592,10 +1570,11 @@ class AdBlockEngine(
             ytm-navigation-progress-bar #progress,
             #progress.yt-page-navigation-progress,
             ytm-app > #progress,
+            .skeleton-header,
+            .skeleton-topbar,
             .rich-grid-skeleton-header,
             .chip-bar-skeleton,
-            .watch-skeleton-header,
-            .search-results-skeleton {
+            .watch-skeleton-header {
               display: none !important;
               visibility: hidden !important;
               position: fixed !important;
@@ -1620,20 +1599,16 @@ class AdBlockEngine(
               margin-top: 0 !important;
             }
             ytm-feed-filter-chip-bar-renderer,
-            ytm-feed-filter-chip-bar-renderer *,
             .chip-bar-container,
             .feed-filter-chip-bar-container,
             ytm-chip-bar-renderer,
-            ytm-chip-bar-renderer *,
             .rich-grid-chip-bar-wrapper,
             .chip-bar-wrapper,
             yt-chip-cloud-renderer,
             ytm-related-chip-cloud-renderer,
             ytm-search-sub-menu-renderer,
-            ytm-search-sub-menu-renderer *,
             yt-search-sub-menu-renderer,
             [class*="chip-bar" i],
-            [class*="chip-bar" i] > div,
             [class*="filter-chip" i],
             [class*="sub-menu" i],
             [class*="subheader" i],
@@ -4158,23 +4133,51 @@ class AdBlockEngine(
             }
           };
 
-          function isExplicitPlayPauseButton(target) {
-            if (!target || typeof target.closest !== 'function') return false;
-            if (target.closest('.ytp-large-play-button, .ytp-play-button, .player-control-play-pause-icon, .icon-button.player-control-play-pause-icon')) {
-              return true;
+          function isExplicitPlayPauseButton(target, path) {
+            const nodesToCheck = [];
+            if (Array.isArray(path) && path.length > 0) {
+              for (let i = 0; i < path.length; i++) {
+                const n = path[i];
+                if (n && n.nodeType === 1) nodesToCheck.push(n);
+              }
+            } else if (target && target.nodeType === 1) {
+              nodesToCheck.push(target);
             }
-            const btn = target.closest('button, [role="button"]');
-            if (!btn) return false;
-            const aria = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || ''))
-              .replace(/\s+/g, ' ').trim().toLowerCase();
-            if (!aria || aria.includes('autoplay') || aria.includes('playlist') || aria.includes('playback')) {
-              return false;
+            for (let i = 0; i < nodesToCheck.length; i++) {
+              const el = nodesToCheck[i];
+              if (el.matches && el.matches('.ytp-large-play-button, .ytp-play-button, .player-control-play-pause-icon, .icon-button.player-control-play-pause-icon')) {
+                return true;
+              }
+              if (el.closest && el.closest('.ytp-large-play-button, .ytp-play-button, .player-control-play-pause-icon, .icon-button.player-control-play-pause-icon')) {
+                return true;
+              }
+              const tag = (el.tagName || '').toUpperCase();
+              const role = el.getAttribute ? (el.getAttribute('role') || '').toLowerCase() : '';
+              if (tag === 'BUTTON' || role === 'button') {
+                const aria = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || ''))
+                  .replace(/\s+/g, ' ').trim().toLowerCase();
+                if (aria && !aria.includes('autoplay') && !aria.includes('playlist') && !aria.includes('playback')) {
+                  if (/^(play|pause|resume)(\s+video)?$/.test(aria)) {
+                    return true;
+                  }
+                }
+                const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+                if (cls.includes('play-pause')) return true;
+              }
             }
-            if (/^(play|pause|resume)(\s+video)?$/.test(aria)) {
-              return true;
+            return false;
+          }
+
+          function findInPathOrClosest(target, path, selector) {
+            if (Array.isArray(path) && path.length > 0) {
+              for (let i = 0; i < path.length; i++) {
+                const n = path[i];
+                if (n && n.nodeType === 1 && n.matches && n.matches(selector)) {
+                  return n;
+                }
+              }
             }
-            const cls = (typeof btn.className === 'string' ? btn.className : '').toLowerCase();
-            return cls.includes('play-pause');
+            return (target && target.closest) ? target.closest(selector) : null;
           }
 
           let menuCheckTimers = [];
@@ -4210,9 +4213,9 @@ class AdBlockEngine(
 
           document.addEventListener('touchstart', (e) => {
             try {
-              const target = e.target;
-              if (target && typeof target.closest === 'function' &&
-                  target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+              const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+              const target = (path && path.length > 0 ? path[0] : e.target);
+              if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
                 window.__tlLastPlayerTouchAt = Date.now();
               }
             } catch (_) {}
@@ -4222,13 +4225,13 @@ class AdBlockEngine(
           document.addEventListener('pointerdown', (e) => {
             const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
             const target = (path && path.length > 0 ? path[0] : e.target);
-            if (!target || typeof target.closest !== 'function') return;
+            if (!target || target.nodeType !== 1) return;
             handleMenuSurfaceTouchHint(e);
-            if (target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
               window.__tlLastPlayerTouchAt = Date.now();
               if (e.isTrusted === true && isDedicatedWatchPage()) {
                 const { video } = getActivePlayerAndVideo();
-                if (isExplicitPlayPauseButton(target)) {
+                if (isExplicitPlayPauseButton(target, path)) {
                   if (video && video.paused) {
                     window.__tlExplicitPlayTapAt = Date.now();
                     userPausedWatchKey = '';
@@ -4248,23 +4251,25 @@ class AdBlockEngine(
             }
           }, true);
 
-          // Fast-path click interceptor: exit in O(1) on video/channel navigation taps for zero pause.
+          // Fast-path click interceptor: supports Shadow DOM composedPath so video/channel taps route cleanly.
           document.addEventListener('click', (e) => {
             const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
             const target = (path && path.length > 0 ? path[0] : e.target);
-            if (!target || typeof target.closest !== 'function') return;
+            if (!target || target.nodeType !== 1) return;
 
             if (isDedicatedWatchPage()) {
               scheduleMenuStateChecks();
             }
 
             // Ignore clicks inside editable fields, comment text, or the video player controls
-            if (target.closest('input, textarea, [contenteditable="true"], ytm-comment-renderer, ytm-comment-thread-renderer')) {
+            if (findInPathOrClosest(target, path, 'input, textarea, [contenteditable="true"], ytm-comment-renderer, ytm-comment-thread-renderer')) {
               return;
             }
-            if (target.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
               window.__tlLastPlayerTouchAt = Date.now();
-              const clickedMinimizeBtn = target.closest(
+              const clickedMinimizeBtn = findInPathOrClosest(
+                target,
+                path,
                 'button[aria-label*="Minimize" i], button[aria-label*="Collapse" i], .player-minimize-button'
               );
               if (clickedMinimizeBtn && window.__tlIsWatchContainer && window.TubeLiteBridge &&
@@ -4278,7 +4283,7 @@ class AdBlockEngine(
               if (e.isTrusted === true && isDedicatedWatchPage()) {
                 lastUserPlayerTapAt = Date.now();
                 const { video } = getActivePlayerAndVideo();
-                if (isExplicitPlayPauseButton(target)) {
+                if (isExplicitPlayPauseButton(target, path)) {
                   if (video && video.paused && !video.ended) {
                     window.__tlExplicitPlayTapAt = Date.now();
                     userPausedWatchKey = '';
@@ -4290,7 +4295,7 @@ class AdBlockEngine(
                     window.__tlUserPausedWatchKey = location.href;
                     cancelWatchKickstarts();
                   }
-                } else if (video && video.paused && !video.ended) {
+                } else if (video && video.paused && !video.ended && (video.currentTime || 0) >= 0.25 && userPausedWatchKey === location.href) {
                   // Clicking anywhere else on a paused video must NOT resume playback.
                   userPausedWatchKey = location.href;
                   window.__tlUserPausedWatchKey = location.href;
@@ -4300,13 +4305,15 @@ class AdBlockEngine(
               return;
             }
 
-            const trigger = target.closest(
+            const linkEl = findInPathOrClosest(target, path, 'a[href]');
+            const trigger = findInPathOrClosest(
+              target,
+              path,
               'button, a, ytm-menu-item, ytm-menu-service-item-renderer, yt-list-item-view-model, ytm-toggle-button-renderer, yt-button-view-model, [role="menuitem"], [role="button"]'
-            );
+            ) || linkEl;
             if (!trigger) return;
 
             // Route watch <-> browse smoothly between persistent Watch WebView and Browse WebView.
-            const linkEl = trigger.tagName === 'A' ? trigger : target.closest('a[href]');
             const rawAttrHref = (linkEl ? linkEl.getAttribute('href') : trigger.getAttribute('href')) || '';
             const rawHref = rawAttrHref.toLowerCase();
             if (rawHref.includes('/watch?') || rawHref.includes('/live/')) {
@@ -4353,7 +4360,7 @@ class AdBlockEngine(
             }
 
             // Allow our injected Download button's own listener to fire cleanly
-            if (trigger.id === 'tubelite-menu-download-item' || trigger.closest('#tubelite-menu-download-item')) {
+            if (trigger.id === 'tubelite-menu-download-item' || (trigger.closest && trigger.closest('#tubelite-menu-download-item'))) {
               return;
             }
 

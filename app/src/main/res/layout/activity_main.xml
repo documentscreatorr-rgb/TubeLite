@@ -182,9 +182,9 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Main WebView wrapped in SwipeRefreshLayout -->
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-        android:id="@+id/swipeRefreshLayout"
+    <!-- Main WebView wrapped in SwipeRefreshLayout + smooth loading veil -->
+    <FrameLayout
+        android:id="@+id/browseContentHost"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:background="@color/yt_bg"
@@ -193,12 +193,36 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/incognitoBanner">
 
-        <com.example.ui.player.KeepAliveWebView
-            android:id="@+id/webView"
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            android:id="@+id/swipeRefreshLayout"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/yt_bg" />
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            android:background="@color/yt_bg">
+
+            <com.example.ui.player.KeepAliveWebView
+                android:id="@+id/webView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/yt_bg" />
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+        <FrameLayout
+            android:id="@+id/browseLoadingOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/yt_bg"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="gone">
+
+            <ProgressBar
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_gravity="center"
+                android:indeterminate="true"
+                android:indeterminateTint="@color/yt_red" />
+        </FrameLayout>
+    </FrameLayout>
 
     <!-- Clean YouTube-styled Offline / Error retry overlay -->
     <include

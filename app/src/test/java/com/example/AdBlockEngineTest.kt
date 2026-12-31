@@ -213,12 +213,15 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("--yt-spec-brand-background-primary"))
         assertTrue(watchScript.contains("svg:not([data-tl-blue-done])"))
 
-        // Subheader/chip-bar shadows and search skeletons are suppressed cleanly without hiding shelf .header elements
+        // Subheader/chip-bar shadows and SSR topbar skeletons are suppressed cleanly without hiding search results or shelf headers
         assertTrue(watchDocStart.contains("[class*=\"chip-bar\" i]"))
         assertTrue(watchDocStart.contains("ytm-search-sub-menu-renderer"))
-        assertTrue(watchDocStart.contains(".search-skeleton"))
+        assertTrue(watchDocStart.contains(".skeleton-header"))
+        assertTrue(watchDocStart.contains(".skeleton-topbar"))
+        assertTrue(watchDocStart.contains("__tlAttachShadowPatched"))
         assertTrue(watchDocStart.contains("box-shadow: none !important;"))
         assertFalse(watchDocStart.contains("\n                .header,\n"))
+        assertFalse(watchDocStart.contains("ytm-search-header-renderer"))
         assertFalse(watchScript.contains("\n            .header,\n"))
 
         // SSR topbar suppression observes document with subtree: true and wakes landscape controls smoothly
@@ -269,5 +272,6 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("background-color: #E4EEFF !important;"))
         assertTrue(watchScript.contains("background-color: #000000 !important;"))
         assertTrue(watchScript.contains("return afterKey !== beforeKey;"))
+        assertTrue(watchScript.contains("(video.currentTime || 0) >= 0.25 && userPausedWatchKey === location.href"))
     }
 }

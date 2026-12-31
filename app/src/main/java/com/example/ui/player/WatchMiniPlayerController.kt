@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
@@ -127,6 +128,7 @@ class WatchMiniPlayerController(
         }
     }
 
+    private var watchWebView: KeepAliveWebView = binding.watchWebView
     private var stateBeforePip: WatchPlayerState = WatchPlayerState.EXPANDED
     private var isWebViewAlive = false
     private var hasInjectedLoad = false
@@ -137,6 +139,14 @@ class WatchMiniPlayerController(
     private var hasVideoFrameReady = false
     private var controlsVisible = false
     private var userPaused = false
+    private var isWatchLoadingOverlayShown = false
+
+    private val commitHideOverlayRunnable = Runnable {
+        hideWatchLoadingOverlay(animate = true)
+    }
+    private val safetyHideOverlayRunnable = Runnable {
+        hideWatchLoadingOverlay(animate = true)
+    }
 
     private var currentTimeSec = 0
     private var durationSec = 0
@@ -154,6 +164,7 @@ class WatchMiniPlayerController(
     private var ignoreProgressUntilMs = 0L
 
     private var morphAnimator: ValueAnimator? = null
+    private var isDismissingMini = false
     private var interactiveDragStarted = false
     private var interactiveMorphProgress = 0f
     private var dragStartW = 0
@@ -196,27 +207,40 @@ class WatchMiniPlayerController(
             }
         }
 
-        binding.btnMiniExpand.setOnClickListener { expand(animate = true) }
+        binding.btnMiniExpand.setOnClickListener {
+            if (state != WatchPlayerState.MINI || isDismissingMini || !controlsVisible) return@setOnClickListener
+            expand(animate = true)
+        }
         binding.btnMiniClose.setOnClickListener {
+            if (!isActive || isDismissingMini) return@setOnClickListener
             saveCurrentProgress(force = true)
             close(animate = true)
         }
         binding.btnMiniMute.setOnClickListener {
-            if (!isActive || !isWebViewAlive) return@setOnClickListener
+            if (!isActive || state != WatchPlayerState.MINI || !controlsVisible || !isWebViewAlive) return@setOnClickListener
             safeEvalJs(adBlockEngine.buildWatchToggleMuteScript()) { result ->
                 updateMuteUi(result == "true")
                 if (isPlaying && state == WatchPlayerState.MINI) scheduleAutoHideControls()
             }
         }
         binding.btnMiniResize.setOnClickListener {
-            if (state != WatchPlayerState.MINI) return@setOnClickListener
+            if (state != WatchPlayerState.MINI || isDismissingMini || !controlsVisible) return@setOnClickListener
             isLargeMode = !isLargeMode
             applyMiniCardRestLayout()
             if (isPlaying) scheduleAutoHideControls()
         }
-        binding.btnMiniRewind.setOnClickListener { seekBy(-10) }
-        binding.btnMiniForward.setOnClickListener { seekBy(10) }
-        binding.btnMiniPlayPause.setOnClickListener { togglePlayPause() }
+        binding.btnMiniRewind.setOnClickListener {
+            if (state != WatchPlayerState.MINI || isDismissingMini || !controlsVisible) return@setOnClickListener
+            seekBy(-10)
+        }
+        binding.btnMiniForward.setOnClickListener {
+            if (state != WatchPlayerState.MINI || isDismissingMini || !controlsVisible) return@setOnClickListener
+            seekBy(10)
+        }
+        binding.btnMiniPlayPause.setOnClickListener {
+            if (!isActive || isDismissingMini || (state == WatchPlayerState.MINI && !controlsVisible)) return@setOnClickListener
+            togglePlayPause()
+        }
 
         setupMiniDragAndTapGestures()
     }
@@ -242,8 +266,8 @@ class WatchMiniPlayerController(
             repository.appSettings.value.preferredRegionCode
         )
 
-        val sameVideo = videoId == activeVideoId && isActive && !binding.watchWebView.url.isNullOrBlank() &&
-            binding.watchWebView.url != "about:blank"
+        val sameVideo = videoId == activeVideoId && isActive && !watchWebView.url.isNullOrBlank() &&
+            watchWebView.url != "about:blank"
 
         if (sameVideo) {
             pendingExplicitResumeSec = explicitResumeSec.coerceAtLeast(0)
@@ -261,8 +285,9 @@ class WatchMiniPlayerController(
 
         cancelPendingSeekRetry()
         cancelMorphAnimator()
+        isDismissingMini = false
         hasInjectedLoad = false
-        binding.watchWebView.alpha = 1f
+        watchWebView.alpha = 1f
         activeVideoId = videoId
         activeVideoUrl = watchUrl
         activeVideoTitle = ""
@@ -279,15 +304,6 @@ class WatchMiniPlayerController(
         host.onWatchVideoMenuOpenChanged(false)
         binding.miniPlayerProgress.progress = 0
 
-        binding.watchWebView.setKeepPlayingInBackground(true)
-        binding.watchWebView.onResume()
-        val urlToLoad = if (pendingExplicitResumeSec > 1) {
-            "$regionized&t=${pendingExplicitResumeSec}s"
-        } else {
-            regionized
-        }
-        binding.watchWebView.loadUrl(urlToLoad)
-
         updatePlayPauseUi(true)
         updateMuteUi(false)
 
@@ -296,22 +312,30 @@ class WatchMiniPlayerController(
                 WatchPlayerState.HIDDEN -> {
                     state = WatchPlayerState.EXPANDED
                     applyExpandedCardLayout(clearTransform = true)
-                    updateBufferingUi()
+                    restoreWebViewMatchParent()
+                    showWatchLoadingOverlay()
                     binding.miniPlayerCard.animate().cancel()
                     binding.miniPlayerCard.scaleX = 1f
                     binding.miniPlayerCard.scaleY = 1f
                     binding.miniPlayerCard.translationX = 0f
-                    binding.miniPlayerCard.translationY = 0f
-                    binding.miniPlayerCard.alpha = 1f
+                    binding.miniPlayerCard.translationY = dp(18).toFloat()
+                    binding.miniPlayerCard.alpha = 0.88f
                     binding.miniPlayerCard.isVisible = true
+                    binding.miniPlayerCard.animate()
+                        .translationY(0f)
+                        .alpha(1f)
+                        .setInterpolator(DecelerateInterpolator())
+                        .setDuration(140L)
+                        .start()
                     host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
                 }
                 WatchPlayerState.MINI -> {
                     expand(animate = true)
+                    showWatchLoadingOverlay()
                 }
                 WatchPlayerState.EXPANDED -> {
                     applyExpandedCardLayout(clearTransform = true)
-                    updateBufferingUi()
+                    showWatchLoadingOverlay()
                     safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(false))
                     safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
                     safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(host.isLandscapeWatchActive()))
@@ -319,15 +343,26 @@ class WatchMiniPlayerController(
                 }
                 WatchPlayerState.PIP -> {
                     stateBeforePip = WatchPlayerState.EXPANDED
+                    hideWatchLoadingOverlay(animate = false)
                     host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
                 }
             }
         } else {
             state = WatchPlayerState.MINI
+            hideWatchLoadingOverlay(animate = false)
             applyMiniCardRestLayout()
             safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))
             host.onWatchStateChanged(state, activeVideoUrl, isPlaying)
         }
+
+        watchWebView.setKeepPlayingInBackground(true)
+        watchWebView.onResume()
+        val urlToLoad = if (pendingExplicitResumeSec > 1) {
+            "$regionized&t=${pendingExplicitResumeSec}s"
+        } else {
+            regionized
+        }
+        watchWebView.loadUrl(urlToLoad)
     }
 
     fun minimize(animate: Boolean = true) {
@@ -336,6 +371,7 @@ class WatchMiniPlayerController(
         saveCurrentProgress(force = true)
         cancelMorphAnimator()
         setControlsVisible(false)
+        hideWatchLoadingOverlay(animate = false)
 
         val parentW = availableParentW()
         val aboveNavH = availableAboveNavH()
@@ -343,8 +379,8 @@ class WatchMiniPlayerController(
         val curH = binding.miniPlayerCard.height.takeIf { it > 0 } ?: availableFullH()
 
         freezeWebViewDimensions(curW, curH)
-        binding.watchWebView.setKeepPlayingInBackground(true)
-        binding.watchWebView.onResume()
+        watchWebView.setKeepPlayingInBackground(true)
+        watchWebView.onResume()
         exitSimulatedFullscreen()
         safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))
         if (host.isLandscapeWatchActive()) {
@@ -549,16 +585,19 @@ class WatchMiniPlayerController(
     fun close(animate: Boolean) {
         binding.watchZoomContainer.cancelActiveGesture()
         mainHandler.removeCallbacks(autoHideControlsRunnable)
+        hideWatchLoadingOverlay(animate = false)
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         interactiveDragStarted = false
-        binding.watchWebView.alpha = 1f
+        isDismissingMini = false
+        watchWebView.alpha = 1f
 
         if (isActive) {
             saveCurrentProgress(force = true)
         }
         val wasActive = isActive
         state = WatchPlayerState.HIDDEN
+        stateBeforePip = WatchPlayerState.EXPANDED
         isPlaying = false
         isBuffering = false
         hasVideoFrameReady = false
@@ -576,49 +615,66 @@ class WatchMiniPlayerController(
         lastRestingMiniY = -1f
 
         binding.miniTouchOverlay.isVisible = false
+        binding.miniControlsOverlay.animate().cancel()
         binding.miniControlsOverlay.isVisible = false
+        binding.miniControlsOverlay.alpha = 1f
         binding.miniBufferingSpinner.isVisible = false
         binding.miniPlayerProgress.isVisible = false
 
         if (isWebViewAlive) {
-            binding.watchWebView.setKeepPlayingInBackground(false)
+            watchWebView.setKeepPlayingInBackground(false)
             safeEvalJs(adBlockEngine.buildStopWatchPlaybackScript())
             runCatching {
-                binding.watchWebView.stopLoading()
-                val blankHex = if (isDarkMode()) "#0B1F42" else "#E4EEFF"
-                binding.watchWebView.loadDataWithBaseURL(
-                    "https://m.youtube.com/",
-                    "<!doctype html><html><body style='margin:0;padding:0;background:$blankHex;'></body></html>",
-                    "text/html",
-                    "utf-8",
-                    null
-                )
+                watchWebView.stopLoading()
+                watchWebView.loadUrl("about:blank")
+                watchWebView.onPause()
             }
         }
 
         val card = binding.miniPlayerCard
         card.animate().cancel()
+        card.animate().setListener(null)
         if (animate && card.isVisible) {
             card.animate()
                 .scaleX(0.86f)
                 .scaleY(0.86f)
                 .alpha(0f)
-                .setDuration(150L)
-                .withEndAction {
-                    card.isVisible = false
-                    card.scaleX = 1f
-                    card.scaleY = 1f
-                    card.alpha = 1f
-                    applyExpandedCardLayout(clearTransform = true)
-                    restoreWebViewMatchParent()
-                }
+                .setDuration(140L)
+                .setListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        card.animate().setListener(null)
+                        if (state == WatchPlayerState.HIDDEN) {
+                            card.isVisible = false
+                            card.scaleX = 1f
+                            card.scaleY = 1f
+                            card.alpha = 1f
+                            card.translationX = 0f
+                            card.translationY = 0f
+                            restoreWebViewMatchParent()
+                        }
+                    }
+
+                    override fun onAnimationCancel(animation: Animator) {
+                        card.animate().setListener(null)
+                        if (state == WatchPlayerState.HIDDEN) {
+                            card.isVisible = false
+                            card.scaleX = 1f
+                            card.scaleY = 1f
+                            card.alpha = 1f
+                            card.translationX = 0f
+                            card.translationY = 0f
+                            restoreWebViewMatchParent()
+                        }
+                    }
+                })
                 .start()
         } else {
             card.isVisible = false
             card.scaleX = 1f
             card.scaleY = 1f
             card.alpha = 1f
-            applyExpandedCardLayout(clearTransform = true)
+            card.translationX = 0f
+            card.translationY = 0f
             restoreWebViewMatchParent()
         }
 
@@ -645,6 +701,7 @@ class WatchMiniPlayerController(
                 )
             }
             state = WatchPlayerState.PIP
+            hideWatchLoadingOverlay(animate = false)
             updateSurfaceBackgroundForState()
             controlsVisible = false
             binding.miniTouchOverlay.isVisible = false
@@ -680,8 +737,8 @@ class WatchMiniPlayerController(
                 applyPipScale(cw, ch)
             }
             if (isWebViewAlive) {
-                binding.watchWebView.setKeepPlayingInBackground(true)
-                binding.watchWebView.onResume()
+                watchWebView.setKeepPlayingInBackground(true)
+                watchWebView.onResume()
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
             }
             updateBufferingUi()
@@ -714,6 +771,9 @@ class WatchMiniPlayerController(
         if (state == WatchPlayerState.EXPANDED && morphAnimator == null && !interactiveDragStarted) {
             applyExpandedCardLayout(clearTransform = true)
             restoreWebViewMatchParent()
+            if (isWatchLoadingOverlayShown) {
+                syncLoadingOverlaySurface()
+            }
             val landscapeWatch = host.isLandscapeWatchActive()
             safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(landscapeWatch))
             if (landscapeWatch) {
@@ -737,8 +797,8 @@ class WatchMiniPlayerController(
         val now = System.currentTimeMillis()
         if (now - lastNotifyPipAtMs < 300L) return
         lastNotifyPipAtMs = now
-        binding.watchWebView.setKeepPlayingInBackground(true)
-        binding.watchWebView.onResume()
+        watchWebView.setKeepPlayingInBackground(true)
+        watchWebView.onResume()
         safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
     }
 
@@ -874,7 +934,7 @@ class WatchMiniPlayerController(
         if (!isWebViewAlive) return
         val cm = CookieManager.getInstance()
         cm.setAcceptThirdPartyCookies(
-            binding.watchWebView,
+            watchWebView,
             !repository.appSettings.value.incognitoModeEnabled
         )
         syncYoutubeThemeCookie(cm, isDarkMode())
@@ -894,13 +954,13 @@ class WatchMiniPlayerController(
 
     fun clearCache() {
         if (isWebViewAlive) {
-            binding.watchWebView.clearCache(true)
+            watchWebView.clearCache(true)
         }
     }
 
     fun reloadCurrentIfActive() {
         if (isActive && isWebViewAlive) {
-            binding.watchWebView.reload()
+            watchWebView.reload()
         }
     }
 
@@ -911,24 +971,24 @@ class WatchMiniPlayerController(
         if (protect && isActive) {
             notifyEnteringPip()
         } else if (isWebViewAlive) {
-            binding.watchWebView.onPause()
+            watchWebView.onPause()
         }
     }
 
     fun onStop(inPip: Boolean) {
         if (isActive) saveCurrentProgress(force = true)
         if (!inPip && isWebViewAlive) {
-            binding.watchWebView.setKeepPlayingInBackground(false)
-            binding.watchWebView.onPause()
+            watchWebView.setKeepPlayingInBackground(false)
+            watchWebView.onPause()
         }
     }
 
     fun onResume() {
         if (isWebViewAlive) {
             if (isActive) {
-                binding.watchWebView.setKeepPlayingInBackground(true)
+                watchWebView.setKeepPlayingInBackground(true)
             }
-            binding.watchWebView.onResume()
+            watchWebView.onResume()
             if (isActive && !userPaused && state != WatchPlayerState.PIP) {
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
             }
@@ -937,14 +997,16 @@ class WatchMiniPlayerController(
 
     fun destroy() {
         mainHandler.removeCallbacks(autoHideControlsRunnable)
+        mainHandler.removeCallbacks(commitHideOverlayRunnable)
+        mainHandler.removeCallbacks(safetyHideOverlayRunnable)
         cancelPendingSeekRetry()
         cancelMorphAnimator()
         if (isActive) saveCurrentProgress(force = true)
         if (isWebViewAlive) {
             isWebViewAlive = false
-            binding.watchWebView.setKeepPlayingInBackground(false)
+            watchWebView.setKeepPlayingInBackground(false)
             runCatching {
-                binding.watchWebView.apply {
+                watchWebView.apply {
                     stopLoading()
                     removeJavascriptInterface(WebBridge.INTERFACE_NAME)
                     destroy()
@@ -956,7 +1018,7 @@ class WatchMiniPlayerController(
     @SuppressLint("SetJavaScriptEnabled")
     private fun ensureWebViewConfigured() {
         if (isWebViewAlive) return
-        val webView = binding.watchWebView
+        val webView = watchWebView
         isWebViewAlive = true
         updateSurfaceBackgroundForState()
         webView.isVerticalScrollBarEnabled = false
@@ -990,7 +1052,9 @@ class WatchMiniPlayerController(
         }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, isDarkMode())
+            runCatching {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, isDarkMode())
+            }
         }
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -1119,6 +1183,10 @@ class WatchMiniPlayerController(
                 super.onPageStarted(view, url, favicon)
                 if (url.isNullOrBlank() || url == "about:blank") return
                 hasInjectedLoad = false
+                if (isWatchLoadingOverlayShown) {
+                    mainHandler.removeCallbacks(safetyHideOverlayRunnable)
+                    mainHandler.postDelayed(safetyHideOverlayRunnable, 1200L)
+                }
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     safeEvalJs(
                         adBlockEngine.buildDocumentStartAdBlockScript(
@@ -1139,6 +1207,10 @@ class WatchMiniPlayerController(
                     hasInjectedLoad = true
                     injectWatchScript()
                 }
+                if (isWatchLoadingOverlayShown) {
+                    mainHandler.removeCallbacks(commitHideOverlayRunnable)
+                    mainHandler.postDelayed(commitHideOverlayRunnable, 140L)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -1152,6 +1224,10 @@ class WatchMiniPlayerController(
                     safeEvalJs("if (typeof window.__tubeliteSyncAll === 'function') window.__tubeliteSyncAll();")
                     syncSubscriptions()
                 }
+                if (isWatchLoadingOverlayShown) {
+                    mainHandler.removeCallbacks(commitHideOverlayRunnable)
+                    mainHandler.postDelayed(commitHideOverlayRunnable, 60L)
+                }
             }
 
             override fun onReceivedError(
@@ -1160,6 +1236,9 @@ class WatchMiniPlayerController(
                 error: WebResourceError?
             ) {
                 super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    hideWatchLoadingOverlay(animate = true)
+                }
             }
 
             override fun onRenderProcessGone(
@@ -1167,18 +1246,115 @@ class WatchMiniPlayerController(
                 detail: RenderProcessGoneDetail?
             ): Boolean {
                 isWebViewAlive = false
-                if (view != null) {
-                    runCatching {
-                        view.stopLoading()
-                        (view.parent as? ViewGroup)?.removeView(view)
-                        view.destroy()
+                val wasActive = isActive
+                val resumeUrl = activeVideoUrl
+                val resumeSec = currentTimeSec
+                val wasExpandedOrPip = state == WatchPlayerState.EXPANDED || state == WatchPlayerState.PIP
+                replaceWatchWebView()
+                if (wasActive && resumeUrl.isNotBlank() && !activity.isFinishing && !activity.isDestroyed) {
+                    activeVideoId = null
+                    mainHandler.post {
+                        if (!activity.isFinishing && !activity.isDestroyed && isActive) {
+                            openVideo(
+                                url = resumeUrl,
+                                explicitResumeSec = resumeSec,
+                                startExpanded = wasExpandedOrPip
+                            )
+                        }
                     }
+                    host.onWatchRendererRecovered()
+                } else {
+                    close(animate = false)
                 }
-                close(animate = false)
-                host.onWatchRendererRecovered()
                 return true
             }
         }
+    }
+
+    private fun replaceWatchWebView(): KeepAliveWebView {
+        val container = binding.watchZoomContainer
+        val oldView = watchWebView
+        val preservedId = oldView.id
+        runCatching {
+            oldView.stopLoading()
+            oldView.removeJavascriptInterface(WebBridge.INTERFACE_NAME)
+            container.removeView(oldView)
+            oldView.destroy()
+        }
+        val fresh = KeepAliveWebView(activity).apply {
+            id = preservedId
+            setBackgroundColor(android.graphics.Color.BLACK)
+            pivotX = 0f
+            pivotY = 0f
+        }
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        container.addView(fresh, 0, lp)
+        watchWebView = fresh
+        isWebViewAlive = false
+        hasInjectedLoad = false
+        return fresh
+    }
+
+    private fun syncLoadingOverlaySurface() {
+        val landscapeOrFull = host.isLandscapeWatchActive() || host.isFullscreenActive()
+        binding.watchLoadingOverlay.setBackgroundColor(
+            if (landscapeOrFull) android.graphics.Color.BLACK
+            else ContextCompat.getColor(activity, R.color.yt_bg)
+        )
+        val boxLp = binding.watchLoadingVideoBox.layoutParams
+        val desiredBoxH = if (landscapeOrFull) {
+            ViewGroup.LayoutParams.MATCH_PARENT
+        } else {
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        if (boxLp.height != desiredBoxH) {
+            boxLp.height = desiredBoxH
+            binding.watchLoadingVideoBox.layoutParams = boxLp
+        }
+    }
+
+    private fun showWatchLoadingOverlay() {
+        mainHandler.removeCallbacks(commitHideOverlayRunnable)
+        mainHandler.removeCallbacks(safetyHideOverlayRunnable)
+        if (state != WatchPlayerState.EXPANDED) {
+            hideWatchLoadingOverlay(animate = false)
+            return
+        }
+        syncLoadingOverlaySurface()
+        binding.watchLoadingVideoBox.isVisible = true
+        val overlay = binding.watchLoadingOverlay
+        overlay.animate().cancel()
+        overlay.alpha = 1f
+        overlay.isVisible = true
+        isWatchLoadingOverlayShown = true
+        mainHandler.postDelayed(safetyHideOverlayRunnable, 1300L)
+    }
+
+    private fun hideWatchLoadingOverlay(animate: Boolean) {
+        mainHandler.removeCallbacks(commitHideOverlayRunnable)
+        mainHandler.removeCallbacks(safetyHideOverlayRunnable)
+        val overlay = binding.watchLoadingOverlay
+        overlay.animate().cancel()
+        if (!isWatchLoadingOverlayShown && !overlay.isVisible) return
+        isWatchLoadingOverlayShown = false
+        if (!animate || !overlay.isVisible) {
+            overlay.isVisible = false
+            overlay.alpha = 1f
+            return
+        }
+        overlay.animate()
+            .alpha(0f)
+            .setDuration(130L)
+            .withEndAction {
+                if (!isWatchLoadingOverlayShown) {
+                    overlay.isVisible = false
+                    overlay.alpha = 1f
+                }
+            }
+            .start()
     }
 
     private fun injectWatchScript() {
@@ -1204,7 +1380,7 @@ class WatchMiniPlayerController(
     private fun safeEvalJs(script: String, callback: ((String?) -> Unit)? = null) {
         if (!isWebViewAlive || activity.isFinishing || activity.isDestroyed) return
         runCatching {
-            binding.watchWebView.evaluateJavascript(script, callback)
+            watchWebView.evaluateJavascript(script, callback)
         }
     }
 
@@ -1259,47 +1435,47 @@ class WatchMiniPlayerController(
         frozenWebW = w
         frozenWebH = h
         videoLogicalW = minOf(w.toFloat(), h.toFloat() * 16f / 9f).coerceAtLeast(1f)
-        val wLp = binding.watchWebView.layoutParams
+        val wLp = watchWebView.layoutParams
         if (wLp.width != w || wLp.height != h) {
             wLp.width = w
             wLp.height = h
-            binding.watchWebView.layoutParams = wLp
+            watchWebView.layoutParams = wLp
         }
-        binding.watchWebView.pivotX = 0f
-        binding.watchWebView.pivotY = 0f
+        watchWebView.pivotX = 0f
+        watchWebView.pivotY = 0f
     }
 
     private fun restoreWebViewMatchParent() {
-        val wLp = binding.watchWebView.layoutParams
+        val wLp = watchWebView.layoutParams
         if (wLp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
             wLp.height != ViewGroup.LayoutParams.MATCH_PARENT
         ) {
             wLp.width = ViewGroup.LayoutParams.MATCH_PARENT
             wLp.height = ViewGroup.LayoutParams.MATCH_PARENT
-            binding.watchWebView.layoutParams = wLp
+            watchWebView.layoutParams = wLp
         }
-        binding.watchWebView.pivotX = 0f
-        binding.watchWebView.pivotY = 0f
-        binding.watchWebView.scaleX = 1f
-        binding.watchWebView.scaleY = 1f
+        watchWebView.pivotX = 0f
+        watchWebView.pivotY = 0f
+        watchWebView.scaleX = 1f
+        watchWebView.scaleY = 1f
     }
 
     private fun updateMiniScale(cardWidthPx: Int) {
         val logicalW = videoLogicalW.takeIf { it > 1f } ?: frozenWebW.toFloat().coerceAtLeast(1f)
         val scale = (cardWidthPx.toFloat() / logicalW).coerceIn(0.05f, 4f)
-        binding.watchWebView.pivotX = 0f
-        binding.watchWebView.pivotY = 0f
-        binding.watchWebView.scaleX = scale
-        binding.watchWebView.scaleY = scale
+        watchWebView.pivotX = 0f
+        watchWebView.pivotY = 0f
+        watchWebView.scaleX = scale
+        watchWebView.scaleY = scale
     }
 
     private fun applyPipScale(cardWidthPx: Int, cardHeightPx: Int) {
         val logicalW = videoLogicalW.takeIf { it > 1f } ?: frozenWebW.toFloat().coerceAtLeast(1f)
         val logicalH = (logicalW * 9f / 16f).coerceAtLeast(1f)
-        binding.watchWebView.pivotX = 0f
-        binding.watchWebView.pivotY = 0f
-        binding.watchWebView.scaleX = (cardWidthPx.toFloat() / logicalW).coerceIn(0.05f, 6f)
-        binding.watchWebView.scaleY = (cardHeightPx.toFloat() / logicalH).coerceIn(0.05f, 6f)
+        watchWebView.pivotX = 0f
+        watchWebView.pivotY = 0f
+        watchWebView.scaleX = (cardWidthPx.toFloat() / logicalW).coerceIn(0.05f, 6f)
+        watchWebView.scaleY = (cardHeightPx.toFloat() / logicalH).coerceIn(0.05f, 6f)
     }
 
     private fun updateSurfaceBackgroundForState() {
@@ -1315,7 +1491,7 @@ class WatchMiniPlayerController(
         binding.miniVideoContainer.setBackgroundColor(bgColor)
         binding.watchZoomContainer.setBackgroundColor(bgColor)
         if (isWebViewAlive) {
-            binding.watchWebView.setBackgroundColor(bgColor)
+            watchWebView.setBackgroundColor(bgColor)
         }
     }
 
@@ -1484,10 +1660,10 @@ class WatchMiniPlayerController(
         val logicalW = videoLogicalW.takeIf { it > 1f } ?: startW.toFloat().coerceAtLeast(1f)
         val endScale = (endW.toFloat() / logicalW).coerceIn(0.05f, 4f)
         val scale = lerp(1.0f, endScale, p)
-        binding.watchWebView.pivotX = 0f
-        binding.watchWebView.pivotY = 0f
-        binding.watchWebView.scaleX = scale
-        binding.watchWebView.scaleY = scale
+        watchWebView.pivotX = 0f
+        watchWebView.pivotY = 0f
+        watchWebView.scaleX = scale
+        watchWebView.scaleY = scale
     }
 
     private fun cancelMorphAnimator() {
@@ -1502,9 +1678,15 @@ class WatchMiniPlayerController(
         var startTransX = 0f
         var startTransY = 0f
         var dragging = false
+        var velocityTracker: VelocityTracker? = null
+
+        fun recycleTracker() {
+            velocityTracker?.recycle()
+            velocityTracker = null
+        }
 
         val touchListener = View.OnTouchListener { view, event ->
-            if (state != WatchPlayerState.MINI) return@OnTouchListener false
+            if (state != WatchPlayerState.MINI || isDismissingMini) return@OnTouchListener false
             val card = binding.miniPlayerCard
             val parentW = availableParentW()
             val aboveNavH = availableAboveNavH()
@@ -1516,6 +1698,8 @@ class WatchMiniPlayerController(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     card.animate().cancel()
+                    recycleTracker()
+                    velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
                     downRawX = event.rawX
                     downRawY = event.rawY
                     startTransX = card.translationX
@@ -1524,6 +1708,7 @@ class WatchMiniPlayerController(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    velocityTracker?.addMovement(event)
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
                     if (!dragging && (abs(dx) > 14f || abs(dy) > 14f)) {
@@ -1537,22 +1722,47 @@ class WatchMiniPlayerController(
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    velocityTracker?.addMovement(event)
+                    velocityTracker?.computeCurrentVelocity(1000)
+                    val vx = velocityTracker?.xVelocity ?: 0f
+                    recycleTracker()
                     if (dragging) {
                         val dx = event.rawX - downRawX
-                        val dismissThreshold = card.width * 0.48f
-                        if (card.translationX > maxX + dismissThreshold ||
-                            card.translationX < minX - dismissThreshold
-                        ) {
+                        val edgeAllowance = card.width * 0.28f
+                        val flingRight = vx > 900f && dx > dp(32)
+                        val flingLeft = vx < -900f && dx < -dp(32)
+                        val pastEdge = card.translationX > maxX + edgeAllowance ||
+                            card.translationX < minX - edgeAllowance
+                        val largeSwipe = abs(dx) > card.width * 0.58f
+                        if (event.actionMasked == MotionEvent.ACTION_UP && (pastEdge || flingRight || flingLeft || largeSwipe)) {
                             saveCurrentProgress(force = true)
-                            val targetX = if (dx >= 0f) parentW.toFloat() else -card.width.toFloat() - dp(24)
+                            isDismissingMini = true
+                            binding.miniTouchOverlay.isVisible = false
+                            binding.miniControlsOverlay.isVisible = false
+                            val dismissRight = if (abs(vx) > 400f) vx > 0f else dx >= 0f
+                            val targetX = if (dismissRight) parentW.toFloat() else -card.width.toFloat() - dp(24)
+                            if (isWebViewAlive) {
+                                watchWebView.setKeepPlayingInBackground(false)
+                                safeEvalJs(adBlockEngine.buildStopWatchPlaybackScript())
+                            }
+                            card.animate().cancel()
                             card.animate()
                                 .translationX(targetX)
                                 .alpha(0f)
-                                .setDuration(170L)
-                                .withEndAction {
-                                    card.alpha = 1f
-                                    close(animate = false)
-                                }
+                                .setDuration(150L)
+                                .setListener(object : AnimatorListenerAdapter() {
+                                    override fun onAnimationEnd(animation: Animator) {
+                                        card.animate().setListener(null)
+                                        close(animate = false)
+                                    }
+
+                                    override fun onAnimationCancel(animation: Animator) {
+                                        card.animate().setListener(null)
+                                        if (isDismissingMini) {
+                                            close(animate = false)
+                                        }
+                                    }
+                                })
                                 .start()
                         } else {
                             val centerX = card.translationX + card.width / 2f
@@ -1563,10 +1773,11 @@ class WatchMiniPlayerController(
                                 .translationX(snapX)
                                 .setInterpolator(DecelerateInterpolator())
                                 .setDuration(190L)
+                                .setListener(null)
                                 .start()
                         }
                         dragging = false
-                    } else {
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         setControlsVisible(!controlsVisible)
                     }
                     true
@@ -1640,8 +1851,7 @@ class WatchMiniPlayerController(
         val showMiniOrPip = (state == WatchPlayerState.MINI || state == WatchPlayerState.PIP) &&
             isBuffering &&
             !controlsVisible
-        val showInitialExpand = state == WatchPlayerState.EXPANDED && isBuffering && !hasVideoFrameReady
-        binding.miniBufferingSpinner.isVisible = showMiniOrPip || showInitialExpand
+        binding.miniBufferingSpinner.isVisible = showMiniOrPip
     }
 
     private fun updateTimeUi() {
@@ -1846,6 +2056,7 @@ class WatchMiniPlayerController(
         hasVideoFrameReady = true
         isBuffering = false
         updateBufferingUi()
+        hideWatchLoadingOverlay(animate = true)
     }
 
     override fun onVideoMenuOpenChanged(isOpen: Boolean) {

@@ -2,21 +2,29 @@ package com.example
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Looper
 import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.webkit.WebChromeClient
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import androidx.appcompat.app.AppCompatActivity
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.isVisible
 import androidx.test.core.app.ApplicationProvider
 import org.robolectric.Shadows
+import com.example.adblock.AdBlockEngine
+import com.example.databinding.ActivityMainBinding
 import com.example.databinding.LayoutLandscapeZoomHudBinding
 import com.example.databinding.LayoutVerticalGestureMeterBinding
 import com.example.ui.player.LandscapeGestureController
 import com.example.ui.player.LandscapeLockController
 import com.example.ui.player.LandscapeZoomController
+import com.example.ui.player.WatchMiniPlayerController
+import com.example.ui.player.WatchPlayerState
 import com.example.ui.player.ZoomableFrameLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -432,5 +440,193 @@ class ExampleRobolectricTest {
         assertTrue("Expected scale > 1.0 after pinch spread, was ${zoomController.scale}", zoomController.scale > 1.15f)
         assertTrue(zoomBinding.tvZoomStatusBadge.isVisible)
         assertFalse(applied.isEmpty())
+    }
+
+    @Test
+    fun `closing mini player via close button or swipe cancels to HIDDEN without reverting card to portrait expanded layout`() {
+        val activity = Robolectric.buildActivity(AppCompatActivity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_TubeLite)
+        val mainBinding = ActivityMainBinding.inflate(LayoutInflater.from(activity))
+        activity.setContentView(mainBinding.root)
+        mainBinding.rootContainer.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        )
+        mainBinding.rootContainer.layout(0, 0, 1080, 1920)
+
+        val states = mutableListOf<WatchPlayerState>()
+        val repo = (ApplicationProvider.getApplicationContext<TubeLiteApp>()).repository
+        val controller = WatchMiniPlayerController(
+            activity = activity,
+            rootContainer = mainBinding.rootContainer,
+            navDivider = mainBinding.navDivider,
+            binding = mainBinding.miniPlayer,
+            adBlockEngine = AdBlockEngine(isEnabled = true),
+            repository = repo,
+            userAgent = "TestUA",
+            isDarkMode = { true },
+            subscribedKeysProvider = { emptyList() },
+            host = object : WatchMiniPlayerController.Host {
+                override fun onWatchStateChanged(state: WatchPlayerState, videoUrl: String, isPlaying: Boolean) {
+                    states.add(state)
+                }
+                override fun onWatchOpenBrowseUrl(url: String) = Unit
+                override fun onWatchShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) = Unit
+                override fun onWatchHideCustomView() = Unit
+                override fun onWatchShareRequested(url: String, title: String) = Unit
+                override fun onWatchDownloadRequested(url: String, title: String, channelName: String) = Unit
+                override fun onWatchSaveRequested(url: String, title: String, channelName: String) = Unit
+                override fun onWatchSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) = Unit
+                override fun onWatchAdSkipped() = Unit
+                override fun onWatchVideoMetaUpdated(url: String, title: String, channelName: String) = Unit
+                override fun onWatchPlaybackProgress(url: String, positionSec: Int, durationSec: Int) = Unit
+                override fun onWatchRendererRecovered() = Unit
+                override fun onWatchProgressBarChanged(progress: Int) = Unit
+                override fun isFullscreenActive(): Boolean = false
+                override fun isLandscapeWatchActive(): Boolean = false
+            }
+        )
+        controller.setup()
+
+        controller.openVideo("https://m.youtube.com/watch?v=dQw4w9WgXcQ", startExpanded = false)
+        assertEquals(WatchPlayerState.MINI, controller.state)
+        assertTrue(mainBinding.miniPlayer.miniPlayerCard.isVisible)
+
+        val miniLp = mainBinding.miniPlayer.miniPlayerCard.layoutParams as ConstraintLayout.LayoutParams
+        val miniWBeforeClose = miniLp.width
+        val miniHBeforeClose = miniLp.height
+        assertTrue(miniWBeforeClose > 0 && miniHBeforeClose > 0)
+
+        // Tap card to show controls, then click Close
+        val t = SystemClock.uptimeMillis()
+        mainBinding.miniPlayer.miniTouchOverlay.dispatchTouchEvent(
+            MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 50f, 50f, 0)
+        )
+        mainBinding.miniPlayer.miniTouchOverlay.dispatchTouchEvent(
+            MotionEvent.obtain(t, t + 30, MotionEvent.ACTION_UP, 50f, 50f, 0)
+        )
+        assertTrue(mainBinding.miniPlayer.miniControlsOverlay.isVisible)
+
+        mainBinding.miniPlayer.btnMiniClose.performClick()
+        assertEquals(WatchPlayerState.HIDDEN, controller.state)
+        assertEquals(WatchPlayerState.HIDDEN, states.last())
+        assertFalse(mainBinding.miniPlayer.miniTouchOverlay.isVisible)
+        assertFalse(mainBinding.miniPlayer.miniControlsOverlay.isVisible)
+
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        assertFalse(mainBinding.miniPlayer.miniPlayerCard.isVisible)
+        assertEquals(WatchPlayerState.HIDDEN, controller.state)
+        // Must stay at floating card size rather than expanding back to 0x0 portrait fullscreen
+        val lpAfterClose = mainBinding.miniPlayer.miniPlayerCard.layoutParams as ConstraintLayout.LayoutParams
+        assertEquals(miniWBeforeClose, lpAfterClose.width)
+        assertEquals(miniHBeforeClose, lpAfterClose.height)
+    }
+
+    @Test
+    fun `cancelling System PiP exits to onStop and closes Watch instead of restoring portrait expanded`() {
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainActivity = activityController.get()
+
+        val watchControllerField = MainActivity::class.java.getDeclaredField("watchMiniPlayerController").apply {
+            isAccessible = true
+        }
+        val watchController = watchControllerField.get(mainActivity) as WatchMiniPlayerController
+        watchController.openVideo("https://m.youtube.com/watch?v=dQw4w9WgXcQ", startExpanded = true)
+        assertEquals(WatchPlayerState.EXPANDED, watchController.state)
+
+        // Enter PiP
+        activityController.pause()
+        mainActivity.onPictureInPictureModeChanged(true, Configuration(mainActivity.resources.configuration))
+        assertEquals(WatchPlayerState.PIP, watchController.state)
+
+        // Simulate Android closing System PiP (onPictureInPictureModeChanged(false) while STARTED -> onStop())
+        mainActivity.onPictureInPictureModeChanged(false, Configuration(mainActivity.resources.configuration))
+        activityController.stop()
+
+        assertEquals(WatchPlayerState.HIDDEN, watchController.state)
+        assertFalse(mainActivity.findViewById<View>(R.id.miniPlayer).isVisible)
+
+        // Now verify restoring System PiP (-> onStart -> onResume) restores EXPANDED cleanly
+        activityController.start().resume()
+        watchController.openVideo("https://m.youtube.com/watch?v=dQw4w9WgXcQ", startExpanded = true)
+        activityController.pause()
+        mainActivity.onPictureInPictureModeChanged(true, Configuration(mainActivity.resources.configuration))
+        assertEquals(WatchPlayerState.PIP, watchController.state)
+
+        mainActivity.onPictureInPictureModeChanged(false, Configuration(mainActivity.resources.configuration))
+        activityController.resume()
+        assertEquals(WatchPlayerState.EXPANDED, watchController.state)
+    }
+
+    @Test
+    fun `swiping mini player past dismiss threshold closes to HIDDEN even if touched mid-slide`() {
+        val activity = Robolectric.buildActivity(AppCompatActivity::class.java).setup().get()
+        activity.setTheme(R.style.Theme_TubeLite)
+        val mainBinding = ActivityMainBinding.inflate(LayoutInflater.from(activity))
+        activity.setContentView(mainBinding.root)
+        mainBinding.rootContainer.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        )
+        mainBinding.rootContainer.layout(0, 0, 1080, 1920)
+        mainBinding.navDivider.layout(0, 1760, 1080, 1762)
+
+        val repo = (ApplicationProvider.getApplicationContext<TubeLiteApp>()).repository
+        val controller = WatchMiniPlayerController(
+            activity = activity,
+            rootContainer = mainBinding.rootContainer,
+            navDivider = mainBinding.navDivider,
+            binding = mainBinding.miniPlayer,
+            adBlockEngine = AdBlockEngine(isEnabled = true),
+            repository = repo,
+            userAgent = "TestUA",
+            isDarkMode = { true },
+            subscribedKeysProvider = { emptyList() },
+            host = object : WatchMiniPlayerController.Host {
+                override fun onWatchStateChanged(state: WatchPlayerState, videoUrl: String, isPlaying: Boolean) = Unit
+                override fun onWatchOpenBrowseUrl(url: String) = Unit
+                override fun onWatchShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) = Unit
+                override fun onWatchHideCustomView() = Unit
+                override fun onWatchShareRequested(url: String, title: String) = Unit
+                override fun onWatchDownloadRequested(url: String, title: String, channelName: String) = Unit
+                override fun onWatchSaveRequested(url: String, title: String, channelName: String) = Unit
+                override fun onWatchSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) = Unit
+                override fun onWatchAdSkipped() = Unit
+                override fun onWatchVideoMetaUpdated(url: String, title: String, channelName: String) = Unit
+                override fun onWatchPlaybackProgress(url: String, positionSec: Int, durationSec: Int) = Unit
+                override fun onWatchRendererRecovered() = Unit
+                override fun onWatchProgressBarChanged(progress: Int) = Unit
+                override fun isFullscreenActive(): Boolean = false
+                override fun isLandscapeWatchActive(): Boolean = false
+            }
+        )
+        controller.setup()
+        controller.openVideo("https://m.youtube.com/watch?v=dQw4w9WgXcQ", startExpanded = false)
+        assertEquals(WatchPlayerState.MINI, controller.state)
+
+        mainBinding.rootContainer.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        )
+        mainBinding.rootContainer.layout(0, 0, 1080, 1920)
+
+        val t = SystemClock.uptimeMillis()
+        mainBinding.miniPlayer.miniTouchOverlay.dispatchTouchEvent(
+            MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 900f, 1500f, 0)
+        )
+        mainBinding.miniPlayer.miniTouchOverlay.dispatchTouchEvent(
+            MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_MOVE, 1300f, 1500f, 0)
+        )
+        mainBinding.miniPlayer.miniTouchOverlay.dispatchTouchEvent(
+            MotionEvent.obtain(t, t + 80, MotionEvent.ACTION_UP, 1300f, 1500f, 0)
+        )
+        // Stray touch mid-dismiss animation must NOT abort cancellation
+        mainBinding.miniPlayer.miniTouchOverlay.dispatchTouchEvent(
+            MotionEvent.obtain(t + 100, t + 100, MotionEvent.ACTION_DOWN, 950f, 1500f, 0)
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300))
+
+        assertEquals(WatchPlayerState.HIDDEN, controller.state)
+        assertFalse(mainBinding.miniPlayer.miniPlayerCard.isVisible)
     }
 }
