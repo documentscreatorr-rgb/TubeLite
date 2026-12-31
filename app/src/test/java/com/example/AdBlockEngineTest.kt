@@ -357,4 +357,45 @@ class AdBlockEngineTest {
         assertTrue(absSeek.contains("Math.min(dur - 1.5, target)"))
         assertTrue(endScrub.contains("Math.min(dur - 1.5, target)"))
     }
+
+    @Test
+    fun `quality menu scroll rules, quality switch resume, locked controls CSS, and controls visibility sync are configured`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+        val lockOn = engine.buildSetScreenLockedScript(true)
+        val lockOff = engine.buildSetScreenLockedScript(false)
+        val landscapeOn = engine.buildSetLandscapeWatchScript(true)
+
+        // Full bottom-sheet / quality navigation scroll rules in both portrait & landscape
+        assertTrue(watchScript.contains("max-height: calc(100dvh - 32px) !important;"))
+        assertTrue(watchScript.contains("padding-bottom: 36px !important;"))
+        assertTrue(watchScript.contains(".ytp-panel-menu"))
+        assertTrue(watchScript.contains("ytm-option-list-renderer"))
+        assertTrue(watchScript.contains("menuSurfaceInteractionAt"))
+        assertTrue(watchScript.contains("if (inMenuSurface) {"))
+        assertTrue(watchScript.contains("updateScrubberTouchLock(true);"))
+
+        // Quality change never sets false user pause and resumes cleanly once buffer is ready
+        assertTrue(watchScript.contains("isQualityOrSettingsMenuOption"))
+        assertTrue(watchScript.contains("onPlaybackQualityChange"))
+        assertTrue(watchScript.contains("lastQualitySwitchAt"))
+        assertTrue(watchScript.contains("document.addEventListener('canplaythrough'"))
+
+        // Controls visibility sync & locked control suppression
+        assertTrue(watchScript.contains("html[data-tubelite-locked=\"true\"] #player-control-overlay"))
+        assertTrue(watchScript.contains("detectPlayerControlsVisible"))
+        assertTrue(watchScript.contains("setPlayerControlsVisible"))
+        assertTrue(lockOn.contains("data-tubelite-locked"))
+        assertTrue(lockOn.contains("setPlayerControlsVisible(false)"))
+        assertTrue(lockOff.contains("removeAttribute('data-tubelite-locked')"))
+        assertTrue(lockOff.contains("wakeUpControls"))
+
+        // Landscape transition deduplication & mutation pause
+        assertTrue(landscapeOn.contains("__tlTransitionPauseUntil"))
+        assertTrue(landscapeOn.contains("__tlLastLandscapeApplied"))
+    }
 }

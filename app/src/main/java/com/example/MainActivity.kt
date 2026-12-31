@@ -123,12 +123,19 @@ class MainActivity :
     private var hasInjectedCurrentLoad = false
     private var lastPipParamsSignature: String? = null
     private var isBrowseLoadingOverlayShown = false
+    private var hasControlsSyncFromWeb = false
+    private var lastWebControlsVisible = true
 
     private val commitHideBrowseOverlayRunnable = Runnable {
         hideBrowseLoadingOverlay(animate = true)
     }
     private val safetyHideBrowseOverlayRunnable = Runnable {
         hideBrowseLoadingOverlay(animate = true)
+    }
+    private val pendingFillScaleRefreshRunnable = Runnable {
+        if (!isFinishing && !isDestroyed && ::landscapeZoomController.isInitialized && landscapeZoomController.isActive) {
+            landscapeZoomController.refreshFillScale()
+        }
     }
 
     private var currentVideoUrl: String = YoutubeUrlHelper.HOME_URL
@@ -820,7 +827,12 @@ class MainActivity :
         val touchListener = object : ZoomableFrameLayout.Listener {
             override fun onZoomSurfaceTouched() {
                 if (!isVideoSettingsOpen && (isLandscapeWatch || isFullscreen) && !isInPipModeSafe()) {
-                    landscapeLockController.toggleButtonVisibility()
+                    if (::landscapeLockController.isInitialized &&
+                        !landscapeLockController.isLocked &&
+                        (!hasControlsSyncFromWeb || isFullscreen)
+                    ) {
+                        landscapeLockController.toggleButtonVisibility()
+                    }
                 }
                 landscapeZoomController.onSurfaceTouched()
             }
@@ -1761,11 +1773,7 @@ class MainActivity :
         updateKeepScreenOnFlag()
         ViewCompat.requestApplyInsets(binding.rootContainer)
         syncZoomControllerAvailability(showHudImmediately = true)
-        mainHandler.postDelayed({
-            if (!isFinishing && !isDestroyed && isFullscreen && ::landscapeZoomController.isInitialized) {
-                landscapeZoomController.refreshFillScale()
-            }
-        }, 240L)
+        scheduleFillScaleRefresh(180L)
     }
 
     private fun exitFullscreenMode() {
@@ -1834,11 +1842,7 @@ class MainActivity :
         updateLandscapeWatchState(newConfig.orientation)
         ViewCompat.requestApplyInsets(binding.rootContainer)
         if (::landscapeZoomController.isInitialized && (isFullscreen || isLandscapeWatch)) {
-            mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed && ::landscapeZoomController.isInitialized && landscapeZoomController.isActive) {
-                    landscapeZoomController.refreshFillScale()
-                }
-            }, 220L)
+            scheduleFillScaleRefresh(180L)
         }
     }
 
@@ -1900,10 +1904,17 @@ class MainActivity :
             }
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
         } else {
+            lastWebControlsVisible = true
             requestedOrientation = when {
                 isFullscreen || isWatchFullscreenForced -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
+        }
+        if (isWatchActive()) {
+            watchMiniPlayerController.setScreenLocked(locked)
+        }
+        if (isWebViewAlive) {
+            safeEvalJs(adBlockEngine.buildSetScreenLockedScript(locked))
         }
         syncZoomControllerAvailability(showHudImmediately = false)
     }
@@ -1921,6 +1932,32 @@ class MainActivity :
             }
         }
         syncZoomControllerAvailability(showHudImmediately = false)
+        if (!isOpen &&
+            (isLandscapeWatch || isFullscreen) &&
+            !isInPipModeSafe() &&
+            ::landscapeLockController.isInitialized &&
+            !landscapeLockController.isLocked &&
+            hasControlsSyncFromWeb
+        ) {
+            landscapeLockController.syncWithPlayerControls(lastWebControlsVisible)
+        }
+    }
+
+    private fun applyPlayerControlsVisibility(visible: Boolean) {
+        if (!(isLandscapeWatch || isFullscreen) || isInPipModeSafe()) return
+        hasControlsSyncFromWeb = true
+        lastWebControlsVisible = visible
+        if (!::landscapeLockController.isInitialized || landscapeLockController.isLocked) return
+        if (isVideoSettingsOpen) {
+            landscapeLockController.hideButtonImmediately()
+        } else {
+            landscapeLockController.syncWithPlayerControls(visible)
+        }
+    }
+
+    private fun scheduleFillScaleRefresh(delayMs: Long = 180L) {
+        mainHandler.removeCallbacks(pendingFillScaleRefreshRunnable)
+        mainHandler.postDelayed(pendingFillScaleRefreshRunnable, delayMs)
     }
 
     private fun syncZoomControllerAvailability(showHudImmediately: Boolean = false) {
@@ -1931,6 +1968,15 @@ class MainActivity :
         val suppressedByMenu = isVideoSettingsOpen
         val enteredLandscapeMode = !wasLandscapeLockAvailable && inLandscapeMode
         wasLandscapeLockAvailable = inLandscapeMode
+
+        if (!inLandscapeMode) {
+            hasControlsSyncFromWeb = false
+            lastWebControlsVisible = true
+            mainHandler.removeCallbacks(pendingFillScaleRefreshRunnable)
+        } else if (enteredLandscapeMode) {
+            hasControlsSyncFromWeb = false
+            lastWebControlsVisible = true
+        }
 
         if (::landscapeLockController.isInitialized) {
             landscapeLockController.setAvailability(inLandscapeMode)
@@ -2405,6 +2451,12 @@ class MainActivity :
         }
     }
 
+    override fun onPlayerControlsVisibilityChanged(visible: Boolean) {
+        if (!isWatchActive() && !isFullscreenFromWatch) {
+            applyPlayerControlsVisibility(visible)
+        }
+    }
+
     override fun onAdSkipped() {
         adBlockEngine.recordSkippedAd()
     }
@@ -2551,6 +2603,10 @@ class MainActivity :
         applyVideoSettingsMenuOpen(isOpen)
     }
 
+    override fun onWatchPlayerControlsVisibilityChanged(visible: Boolean) {
+        applyPlayerControlsVisibility(visible)
+    }
+
     override fun onWatchSimulatedFullscreenChanged(isFullscreen: Boolean) {
         if (!isWatchActive()) return
         if (isFullscreen) {
@@ -2561,11 +2617,7 @@ class MainActivity :
             suppressLandscapeWatchUntilMs = 0L
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             updateLandscapeWatchState(Configuration.ORIENTATION_LANDSCAPE)
-            mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed && isLandscapeWatch && ::landscapeZoomController.isInitialized) {
-                    landscapeZoomController.refreshFillScale()
-                }
-            }, 220L)
+            scheduleFillScaleRefresh(180L)
         } else {
             isWatchFullscreenForced = false
             suppressLandscapeWatchUntilMs = System.currentTimeMillis() + 700L

@@ -84,9 +84,11 @@ class LandscapeZoomController(
         val newlyActivated = !isActive
         isActive = true
         binding.zoomControlPill.isVisible = false
-        refreshFillScale()
         if (newlyActivated) {
-            flushZoomImmediate(scale, panNormX, panNormY, animated = false)
+            refreshFillScale()
+            if (scale > 1.005f || abs(panNormX) > 0.001f || abs(panNormY) > 0.001f) {
+                flushZoomImmediate(scale, panNormX, panNormY, animated = false)
+            }
         }
         updateButtonsUi()
         if (!showHudImmediately) {
