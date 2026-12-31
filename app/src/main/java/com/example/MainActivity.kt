@@ -1,5 +1,6 @@
 package com.example
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -40,6 +42,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -60,6 +63,7 @@ import com.example.data.repository.AppSettings
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.LibraryTab
 import com.example.databinding.ActivityMainBinding
+import com.example.download.VideoDownloadService
 import com.example.ui.download.DownloadQualityBottomSheet
 import com.example.ui.library.LibraryFragment
 import com.example.ui.player.LandscapeGestureController
@@ -150,6 +154,10 @@ class MainActivity :
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var isPipReceiverRegistered = false
+    private var hasPromptedNotificationPermission = false
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -267,6 +275,10 @@ class MainActivity :
 
         observeSettings()
 
+        if (intent?.getBooleanExtra(VideoDownloadService.EXTRA_OPEN_DOWNLOADS_TAB, false) == true) {
+            openLibraryTab(LibraryTab.DOWNLOADS)
+        }
+
         Looper.myQueue().addIdleHandler {
             if (!isFinishing && !isDestroyed && ::watchMiniPlayerController.isInitialized) {
                 watchMiniPlayerController.prewarm()
@@ -278,6 +290,10 @@ class MainActivity :
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(VideoDownloadService.EXTRA_OPEN_DOWNLOADS_TAB, false)) {
+            openLibraryTab(LibraryTab.DOWNLOADS)
+            return
+        }
         extractIncomingUrl(intent)?.let { incoming ->
             val route = YoutubeUrlHelper.detectRoute(incoming)
             if (route == AppRoute.WATCH && YoutubeUrlHelper.isWatchableVideoUrl(incoming)) {
@@ -2661,23 +2677,42 @@ class MainActivity :
         openInYoutube: Boolean
     ) {
         repository.setPreferredDownloadQuality(quality)
-        lifecycleScope.launch {
-            repository.addToDownloads(url, title, channelName, quality)
-            val snackbar = Snackbar.make(
-                binding.rootContainer,
-                getString(R.string.msg_saved_to_downloads_quality, quality),
-                Snackbar.LENGTH_LONG
-            )
-            if (binding.bottomNavigation.isVisible) {
-                snackbar.setAnchorView(binding.bottomNavigation)
-            }
-            snackbar.setAction(R.string.download_dialog_view_library) {
-                openLibraryTab(LibraryTab.DOWNLOADS)
-            }
-            snackbar.show()
-        }
         if (openInYoutube) {
             openInOfficialYoutubeApp(url)
+            return
+        }
+        maybeRequestNotificationPermission()
+        (application as TubeLiteApp).downloadManager.enqueueDownload(
+            url = url,
+            title = title,
+            channelName = channelName,
+            quality = quality
+        )
+        val snackbar = Snackbar.make(
+            binding.rootContainer,
+            getString(R.string.msg_saved_to_downloads_quality, quality),
+            Snackbar.LENGTH_LONG
+        )
+        if (binding.bottomNavigation.isVisible) {
+            snackbar.setAnchorView(binding.bottomNavigation)
+        }
+        snackbar.setAction(R.string.download_dialog_view_library) {
+            openLibraryTab(LibraryTab.DOWNLOADS)
+        }
+        snackbar.show()
+    }
+
+    private fun maybeRequestNotificationPermission() {
+        if (hasPromptedNotificationPermission || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            hasPromptedNotificationPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 

@@ -1,6 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
+        android:id="@+id/menu_play_offline"
+        android:title="@string/action_play_offline"
+        android:visible="false" />
+    <item
+        android:id="@+id/menu_pause_download"
+        android:title="@string/action_pause"
+        android:visible="false" />
+    <item
+        android:id="@+id/menu_resume_download"
+        android:title="@string/action_resume_download"
+        android:visible="false" />
+    <item
+        android:id="@+id/menu_save_device_downloads"
+        android:title="@string/action_save_to_device_downloads"
+        android:visible="false" />
+    <item
+        android:id="@+id/menu_share_offline"
+        android:title="@string/action_share_offline_file"
+        android:visible="false" />
+    <item
+        android:id="@+id/menu_watch_online"
+        android:title="@string/action_watch_online"
+        android:visible="false" />
+    <item
         android:id="@+id/menu_watch_later"
         android:title="@string/action_watch_later" />
     <item
@@ -12,6 +36,10 @@
     <item
         android:id="@+id/menu_share"
         android:title="@string/action_share" />
+    <item
+        android:id="@+id/menu_cancel_download"
+        android:title="@string/action_cancel_download"
+        android:visible="false" />
     <item
         android:id="@+id/menu_remove"
         android:title="@string/action_remove" />

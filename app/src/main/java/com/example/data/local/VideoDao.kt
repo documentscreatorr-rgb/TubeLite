@@ -21,6 +21,9 @@ interface VideoDao {
     @Query("SELECT * FROM saved_videos WHERE isDownload = 1 ORDER BY downloadAt DESC")
     fun observeDownloads(): Flow<List<VideoEntity>>
 
+    @Query("SELECT * FROM saved_videos WHERE isDownload = 1")
+    suspend fun getAllDownloads(): List<VideoEntity>
+
     @Query("SELECT * FROM saved_videos WHERE videoId = :videoId LIMIT 1")
     suspend fun getById(videoId: String): VideoEntity?
 
@@ -39,8 +42,45 @@ interface VideoDao {
     @Query("UPDATE saved_videos SET isBookmark = 0, bookmarkedAt = 0")
     suspend fun clearBookmarkFlags()
 
-    @Query("UPDATE saved_videos SET isDownload = 0, downloadAt = 0, downloadQuality = ''")
+    @Query(
+        "UPDATE saved_videos SET isDownload = 0, downloadAt = 0, downloadQuality = '', " +
+            "downloadStatus = 'NONE', downloadProgress = 0, downloadedBytes = 0, " +
+            "totalBytes = 0, localFilePath = '', downloadError = ''"
+    )
     suspend fun clearDownloadFlags()
+
+    @Query(
+        "UPDATE saved_videos SET downloadStatus = :status, downloadProgress = :progress, " +
+            "downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, downloadError = '' " +
+            "WHERE videoId = :videoId"
+    )
+    suspend fun updateDownloadProgress(
+        videoId: String,
+        status: String,
+        progress: Int,
+        downloadedBytes: Long,
+        totalBytes: Long
+    )
+
+    @Query(
+        "UPDATE saved_videos SET downloadStatus = 'COMPLETED', downloadProgress = 100, " +
+            "downloadedBytes = :fileBytes, totalBytes = :fileBytes, localFilePath = :localFilePath, " +
+            "downloadError = '' WHERE videoId = :videoId"
+    )
+    suspend fun updateDownloadCompleted(
+        videoId: String,
+        fileBytes: Long,
+        localFilePath: String
+    )
+
+    @Query(
+        "UPDATE saved_videos SET downloadStatus = :status, downloadError = :error WHERE videoId = :videoId"
+    )
+    suspend fun updateDownloadState(
+        videoId: String,
+        status: String,
+        error: String = ""
+    )
 
     @Query(
         "UPDATE saved_videos SET lastPositionSec = :positionSec, durationSec = :durationSec, lastWatchedAt = :updatedAt WHERE videoId = :videoId"

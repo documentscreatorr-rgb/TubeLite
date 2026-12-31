@@ -892,4 +892,58 @@ class ExampleRobolectricTest {
         assertFalse(lockButton.isVisible)
         activityController.pause().stop().destroy()
     }
+
+    @Test
+    fun `offline download lifecycle persists progress, recognizes playable local MP4, and launches OfflinePlayerActivity`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as TubeLiteApp
+        val videoId = "abc123XYZ89"
+        val watchUrl = "https://m.youtube.com/watch?v=$videoId"
+        val tempFile = java.io.File(app.downloadManager.offlineVideosDir, "video_$videoId.mp4")
+        tempFile.writeBytes(ByteArray(4096) { 0x2A })
+
+        kotlinx.coroutines.runBlocking {
+            app.repository.addToDownloads(
+                url = watchUrl,
+                title = "Offline Test Clip",
+                channelName = "Test Channel",
+                quality = "720p",
+                status = com.example.data.local.VideoEntity.DOWNLOAD_STATUS_DOWNLOADING
+            )
+            app.repository.updateDownloadProgress(
+                videoId = videoId,
+                status = com.example.data.local.VideoEntity.DOWNLOAD_STATUS_DOWNLOADING,
+                progress = 54,
+                downloadedBytes = 2048L,
+                totalBytes = 4096L
+            )
+            val downloading = app.repository.getVideoById(videoId)!!
+            assertTrue(downloading.isActivelyDownloading())
+            assertFalse(downloading.hasPlayableOfflineFile())
+            assertEquals(54, downloading.downloadProgress)
+
+            app.repository.updateDownloadCompleted(
+                videoId = videoId,
+                fileBytes = tempFile.length(),
+                localFilePath = tempFile.absolutePath
+            )
+            val completed = app.repository.getVideoById(videoId)!!
+            assertTrue(completed.hasPlayableOfflineFile())
+            assertFalse(completed.isActivelyDownloading())
+            assertEquals(100, completed.downloadProgress)
+
+            val playerController = Robolectric.buildActivity(
+                com.example.ui.player.OfflinePlayerActivity::class.java,
+                com.example.ui.player.OfflinePlayerActivity.createIntent(context, videoId)
+            ).setup()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val playerActivity = playerController.get()
+            val titleView = playerActivity.findViewById<android.widget.TextView>(R.id.tvVideoTitle)
+            assertEquals("Offline Test Clip", titleView.text.toString())
+            playerController.pause().stop().destroy()
+
+            app.repository.removeFromTab(videoId, com.example.data.repository.LibraryTab.DOWNLOADS)
+            assertFalse(tempFile.exists())
+        }
+    }
 }

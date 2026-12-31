@@ -5,16 +5,19 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
 import coil.load
 import com.example.R
+import com.example.TubeLiteApp
 import com.example.databinding.BottomSheetDownloadQualityBinding
+import com.example.download.VideoDownloadManager
 import com.example.web.YoutubeUrlHelper
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import kotlinx.coroutines.launch
 
 /**
- * YouTube-style resolution picker bottom sheet for Download requests.
- * Saves the video and chosen quality preference to Library -> Downloads, and
- * optionally launches the official YouTube app for compliant offline saving.
+ * YouTube-style resolution picker bottom sheet for offline in-app Download requests.
  */
 class DownloadQualityBottomSheet : BottomSheetDialogFragment() {
 
@@ -69,6 +72,7 @@ class DownloadQualityBottomSheet : BottomSheetDialogFragment() {
                 placeholder(R.drawable.bg_thumbnail_placeholder)
                 error(R.drawable.bg_thumbnail_placeholder)
             }
+            probeEstimatedSizes(videoId)
         }
 
         selectedQuality = host?.getPreferredDownloadQuality() ?: "720p"
@@ -114,6 +118,27 @@ class DownloadQualityBottomSheet : BottomSheetDialogFragment() {
                 openInYoutube = false
             )
             dismissAllowingStateLoss()
+        }
+    }
+
+    private fun probeEstimatedSizes(videoId: String) {
+        val downloadManager = (requireActivity().application as? TubeLiteApp)?.downloadManager ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val estimates = runCatching { downloadManager.probeQualityEstimates(videoId) }.getOrNull() ?: return@launch
+            if (!isAdded || _binding == null) return@launch
+            applyEstimate(binding.tvQuality1080Desc, R.string.download_quality_1080p_desc, estimates["1080p"]?.estimatedBytes ?: 0L)
+            applyEstimate(binding.tvQuality720Desc, R.string.download_quality_720p_desc, estimates["720p"]?.estimatedBytes ?: 0L)
+            applyEstimate(binding.tvQuality360Desc, R.string.download_quality_360p_desc, estimates["360p"]?.estimatedBytes ?: 0L)
+            applyEstimate(binding.tvQuality144Desc, R.string.download_quality_144p_desc, estimates["144p"]?.estimatedBytes ?: 0L)
+        }
+    }
+
+    private fun applyEstimate(label: TextView, baseResId: Int, bytes: Long) {
+        val base = getString(baseResId)
+        label.text = if (bytes > 0L) {
+            getString(R.string.download_quality_size_desc, "~${VideoDownloadManager.formatBytes(bytes)}", base)
+        } else {
+            base
         }
     }
 

@@ -97,6 +97,19 @@
                 android:maxLines="1"
                 android:textColor="@color/yt_text_secondary"
                 android:textSize="11sp" />
+
+            <ProgressBar
+                android:id="@+id/downloadProgressBar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="4dp"
+                android:layout_marginTop="6dp"
+                android:indeterminate="false"
+                android:max="100"
+                android:progress="0"
+                android:progressBackgroundTint="@color/yt_surface_variant"
+                android:progressTint="@color/yt_red"
+                android:visibility="gone" />
         </LinearLayout>
 
         <ImageButton

@@ -156,16 +156,16 @@
     <string name="action_start_over">Start over</string>
     <string name="history_resume_label">Resume at %1$s</string>
     <string name="tab_downloads">Downloads</string>
-    <string name="empty_downloads_title">No saved downloads yet</string>
-    <string name="empty_downloads_subtitle">Tap Download in the three-dots menu below any video to save it here for quick access in YouTube\'s offline Downloads.</string>
+    <string name="empty_downloads_title">No offline downloads yet</string>
+    <string name="empty_downloads_subtitle">Tap Download below any video to save it offline inside TubeLite for ad-free playback without internet.</string>
     <string name="msg_saved_to_downloads">Saved to Library Downloads</string>
     <string name="download_dialog_view_library">View Downloads</string>
-    <string name="download_dialog_body_queue">Saved to your Library Downloads tab. Direct MP4 extraction isn\'t supported in third-party apps—open this video in the official YouTube app to use YouTube\'s offline Download button.</string>
+    <string name="download_dialog_body_queue">Queued for offline download inside TubeLite. Open Library → Downloads to track progress or play offline.</string>
     <string name="cd_floating_expand">Expand video</string>
 
     <!-- Download Quality Picker -->
-    <string name="download_quality_title">Download video</string>
-    <string name="download_quality_subtitle">Choose resolution to save in Library → Downloads</string>
+    <string name="download_quality_title">Download video offline</string>
+    <string name="download_quality_subtitle">Saved inside TubeLite for offline ad-free playback</string>
     <string name="download_quality_1080p">Full HD (1080p)</string>
     <string name="download_quality_1080p_desc">Sharpest detail • Higher storage</string>
     <string name="download_quality_720p">High (720p)</string>
@@ -174,11 +174,12 @@
     <string name="download_quality_360p_desc">Standard quality • Saves data</string>
     <string name="download_quality_144p">Low (144p)</string>
     <string name="download_quality_144p_desc">Smallest size • Data saver</string>
-    <string name="download_quality_action_primary">Save to Downloads (%1$s)</string>
+    <string name="download_quality_size_desc">%1$s • %2$s</string>
+    <string name="download_quality_action_primary">Download (%1$s)</string>
     <string name="download_quality_save_only">Open in YouTube</string>
-    <string name="download_quality_badge">Saved link • %1$s</string>
-    <string name="download_quality_disclaimer">Saved inside TubeLite\'s Library → Downloads with your chosen quality (no sign-in). Storage permission isn\'t the blocker—third-party apps aren\'t allowed to extract or store offline YouTube video files. Use Open in YouTube for offline playback.</string>
-    <string name="msg_saved_to_downloads_quality">Saved link to Downloads (%1$s)</string>
+    <string name="download_quality_badge">%1$s</string>
+    <string name="download_quality_disclaimer">Videos download directly inside TubeLite\'s Library → Downloads (no sign-in needed) so you can watch offline anytime or export to your device Downloads folder.</string>
+    <string name="msg_saved_to_downloads_quality">Downloading (%1$s) inside TubeLite…</string>
     <string name="msg_signin_blocked_inapp">Kept inside TubeLite — no sign-in needed</string>
     <string name="action_view">View</string>
 
@@ -260,4 +261,44 @@
     <string name="cd_lock_screen">Lock video screen</string>
     <string name="cd_unlock_screen">Unlock video screen</string>
     <string name="msg_screen_locked_hint">Screen locked — tap lock icon on the right to unlock</string>
+
+    <!-- In-App Download Service & Offline Playback -->
+    <string name="download_channel_name">Offline Video Downloads</string>
+    <string name="download_channel_desc">Shows download progress and offline completion alerts</string>
+    <string name="download_notif_preparing">Preparing stream…</string>
+    <string name="download_notif_progress_size">%1$d%% • %2$s / %3$s</string>
+    <string name="download_notif_progress_pct">Downloading • %1$d%%</string>
+    <string name="download_notif_complete">Offline ready (%1$s) — Tap to watch</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_play_offline">Play offline</string>
+    <string name="action_resume_download">Resume download</string>
+    <string name="action_retry_download">Retry download</string>
+    <string name="action_cancel_download">Cancel download</string>
+    <string name="action_save_to_device_downloads">Save copy to device Downloads</string>
+    <string name="action_share_offline_file">Share downloaded file</string>
+    <string name="action_watch_online">Watch online</string>
+    <string name="download_status_queued">Queued • %1$s</string>
+    <string name="download_status_downloading_size">Downloading %1$d%% • %2$s / %3$s</string>
+    <string name="download_status_downloading_pct">Downloading %1$d%%</string>
+    <string name="download_status_muxing">Finalizing video %1$s…</string>
+    <string name="download_status_paused">Paused (%1$d%%) — Tap to resume</string>
+    <string name="download_status_failed">Failed — Tap to retry</string>
+    <string name="download_status_ready">Offline • %1$s • %2$s</string>
+    <string name="download_status_ready_nosize">Offline ready • %1$s</string>
+    <string name="msg_download_paused">Download paused</string>
+    <string name="msg_download_resumed">Resuming download…</string>
+    <string name="msg_download_cancelled">Download cancelled</string>
+    <string name="msg_saved_to_device_downloads">Saved %1$s to Downloads/TubeLite</string>
+    <string name="msg_save_to_device_failed">Could not save file to device Downloads</string>
+    <string name="msg_offline_file_missing">Offline file not found on device. Tap Retry to download again.</string>
+    <string name="offline_player_badge">Offline • %1$s</string>
+    <string name="offline_player_error_title">Unable to play offline video</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_fullscreen_toggle">Toggle fullscreen</string>
+    <string name="cd_playback_speed">Playback speed</string>
+    <string name="cd_resize_video">Toggle fit or zoom</string>
+    <string name="cd_save_device_copy">Save to device Downloads</string>
+    <string name="speed_label_format">%1$s×</string>
+    <string name="double_tap_seek_back">-10s</string>
+    <string name="double_tap_seek_forward">+10s</string>
 </resources>

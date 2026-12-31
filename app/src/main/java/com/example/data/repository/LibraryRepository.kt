@@ -287,6 +287,27 @@ class LibraryRepository(
         )
     }
 
+    suspend fun saveOfflinePlaybackPosition(videoId: String, positionSec: Int, durationSec: Int) {
+        if (videoId.isBlank() || _appSettings.value.incognitoModeEnabled) return
+        val existing = videoDao.getById(videoId) ?: return
+        val safeDuration = durationSec.coerceAtLeast(existing.durationSec).coerceAtLeast(0)
+        val isCompleted = safeDuration > VideoEntity.END_BUFFER_SECONDS && (
+            positionSec >= safeDuration - VideoEntity.END_BUFFER_SECONDS ||
+                positionSec.toFloat() / safeDuration.toFloat() >= 0.95f
+            )
+        val savedPos = when {
+            isCompleted -> 0
+            positionSec >= VideoEntity.MIN_RESUME_SECONDS -> positionSec
+            else -> 0
+        }
+        videoDao.updatePlaybackProgress(
+            videoId = videoId,
+            positionSec = savedPos,
+            durationSec = safeDuration,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
     suspend fun toggleWatchLater(url: String, title: String, channelName: String): Boolean {
         val videoId = YoutubeUrlHelper.extractVideoId(url) ?: return false
         val existing = videoDao.getById(videoId)
@@ -353,7 +374,8 @@ class LibraryRepository(
         url: String,
         title: String,
         channelName: String,
-        quality: String = ""
+        quality: String = "",
+        status: String = VideoEntity.DOWNLOAD_STATUS_QUEUED
     ) {
         val videoId = YoutubeUrlHelper.extractVideoId(url) ?: return
         val existing = videoDao.getById(videoId)
@@ -373,9 +395,68 @@ class LibraryRepository(
             thumbnailUrl = YoutubeUrlHelper.buildThumbnailUrl(videoId),
             isDownload = true,
             downloadAt = System.currentTimeMillis(),
-            downloadQuality = resolvedQuality
+            downloadQuality = resolvedQuality,
+            downloadStatus = status,
+            downloadProgress = if (status == VideoEntity.DOWNLOAD_STATUS_COMPLETED) 100 else 0,
+            downloadedBytes = 0L,
+            totalBytes = 0L,
+            localFilePath = if (status == VideoEntity.DOWNLOAD_STATUS_QUEUED) "" else existing?.localFilePath.orEmpty(),
+            downloadError = ""
         )
         videoDao.upsert(updated)
+    }
+
+    suspend fun getAllDownloads(): List<VideoEntity> = videoDao.getAllDownloads()
+
+    suspend fun getVideoById(videoId: String): VideoEntity? = videoDao.getById(videoId)
+
+    suspend fun updateDownloadMetadata(videoId: String, title: String, channelName: String, durationSec: Int) {
+        val existing = videoDao.getById(videoId) ?: return
+        val nextTitle = title.trim().takeIf { it.isNotBlank() && !it.equals("YouTube", ignoreCase = true) }
+            ?: existing.title
+        val nextChannel = channelName.trim().takeIf { it.isNotBlank() } ?: existing.channelName
+        val nextDur = if (durationSec > 0) durationSec else existing.durationSec
+        if (nextTitle != existing.title || nextChannel != existing.channelName || nextDur != existing.durationSec) {
+            videoDao.upsert(
+                existing.copy(
+                    title = nextTitle,
+                    channelName = nextChannel,
+                    durationSec = nextDur
+                )
+            )
+        }
+    }
+
+    suspend fun updateDownloadProgress(
+        videoId: String,
+        status: String,
+        progress: Int,
+        downloadedBytes: Long,
+        totalBytes: Long
+    ) {
+        videoDao.updateDownloadProgress(
+            videoId = videoId,
+            status = status,
+            progress = progress.coerceIn(0, 100),
+            downloadedBytes = downloadedBytes.coerceAtLeast(0L),
+            totalBytes = totalBytes.coerceAtLeast(0L)
+        )
+    }
+
+    suspend fun updateDownloadCompleted(
+        videoId: String,
+        fileBytes: Long,
+        localFilePath: String
+    ) {
+        videoDao.updateDownloadCompleted(
+            videoId = videoId,
+            fileBytes = fileBytes.coerceAtLeast(0L),
+            localFilePath = localFilePath
+        )
+    }
+
+    suspend fun updateDownloadState(videoId: String, status: String, error: String = "") {
+        videoDao.updateDownloadState(videoId = videoId, status = status, error = error)
     }
 
     suspend fun removeFromTab(videoId: String, tab: LibraryTab) {
@@ -384,7 +465,22 @@ class LibraryRepository(
             LibraryTab.HISTORY -> existing.copy(isHistory = false, lastWatchedAt = 0L)
             LibraryTab.WATCH_LATER -> existing.copy(isWatchLater = false, watchLaterAt = 0L)
             LibraryTab.BOOKMARKS -> existing.copy(isBookmark = false, bookmarkedAt = 0L)
-            LibraryTab.DOWNLOADS -> existing.copy(isDownload = false, downloadAt = 0L, downloadQuality = "")
+            LibraryTab.DOWNLOADS -> {
+                if (existing.localFilePath.isNotBlank()) {
+                    runCatching { java.io.File(existing.localFilePath).delete() }
+                }
+                existing.copy(
+                    isDownload = false,
+                    downloadAt = 0L,
+                    downloadQuality = "",
+                    downloadStatus = VideoEntity.DOWNLOAD_STATUS_NONE,
+                    downloadProgress = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                    localFilePath = "",
+                    downloadError = ""
+                )
+            }
         }
         videoDao.upsert(updated)
         videoDao.purgeOrphanedEntries()
@@ -395,7 +491,14 @@ class LibraryRepository(
             LibraryTab.HISTORY -> videoDao.clearHistoryFlags()
             LibraryTab.WATCH_LATER -> videoDao.clearWatchLaterFlags()
             LibraryTab.BOOKMARKS -> videoDao.clearBookmarkFlags()
-            LibraryTab.DOWNLOADS -> videoDao.clearDownloadFlags()
+            LibraryTab.DOWNLOADS -> {
+                videoDao.getAllDownloads().forEach { item ->
+                    if (item.localFilePath.isNotBlank()) {
+                        runCatching { java.io.File(item.localFilePath).delete() }
+                    }
+                }
+                videoDao.clearDownloadFlags()
+            }
         }
         videoDao.purgeOrphanedEntries()
     }

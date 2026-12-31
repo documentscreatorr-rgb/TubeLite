@@ -115,6 +115,11 @@ dependencies {
   // Thumbnail Image Loading (Coil)
   implementation(libs.coil)
 
+  // Networking & Offline Media Playback
+  implementation(libs.okhttp)
+  implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.ui)
+
   // Compose template dependencies retained only for existing unused theme stub compatibility
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.compose.material3)
@@ -148,7 +153,6 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
 

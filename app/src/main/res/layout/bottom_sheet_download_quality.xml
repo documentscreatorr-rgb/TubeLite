@@ -90,6 +90,7 @@
                 app:buttonTint="@color/yt_red" />
 
             <TextView
+                android:id="@+id/tvQuality1080Desc"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="48dp"
@@ -111,6 +112,7 @@
                 app:buttonTint="@color/yt_red" />
 
             <TextView
+                android:id="@+id/tvQuality720Desc"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="48dp"
@@ -132,6 +134,7 @@
                 app:buttonTint="@color/yt_red" />
 
             <TextView
+                android:id="@+id/tvQuality360Desc"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="48dp"
@@ -153,6 +156,7 @@
                 app:buttonTint="@color/yt_red" />
 
             <TextView
+                android:id="@+id/tvQuality144Desc"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="48dp"

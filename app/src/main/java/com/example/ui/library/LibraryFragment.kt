@@ -1,6 +1,8 @@
 package com.example.ui.library
 
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -22,6 +24,7 @@ import com.example.data.local.VideoEntity
 import com.example.data.repository.LibraryTab
 import com.example.data.repository.ThemePreference
 import com.example.databinding.FragmentLibraryBinding
+import com.example.ui.player.OfflinePlayerActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.tabs.TabLayout
@@ -80,13 +83,34 @@ class LibraryFragment : Fragment() {
 
     private fun setupRecyclerView() {
         adapter = VideoListAdapter(
-            onItemClick = { item -> host?.onOpenVideoFromLibrary(item.url) },
+            onItemClick = { item -> handleVideoItemClick(item) },
             onMoreClick = { anchor, item -> showItemMenu(anchor, item) }
         )
         binding.rvLibraryVideos.layoutManager = LinearLayoutManager(requireContext())
         binding.rvLibraryVideos.setHasFixedSize(true)
         binding.rvLibraryVideos.itemAnimator = null
         binding.rvLibraryVideos.adapter = adapter
+    }
+
+    private fun handleVideoItemClick(item: VideoEntity) {
+        if (viewModel.activeTab.value != LibraryTab.DOWNLOADS) {
+            host?.onOpenVideoFromLibrary(item.url)
+            return
+        }
+        val app = requireActivity().application as TubeLiteApp
+        when {
+            item.hasPlayableOfflineFile() -> {
+                startActivity(OfflinePlayerActivity.createIntent(requireContext(), item.videoId))
+            }
+            item.isActivelyDownloading() -> {
+                app.downloadManager.pauseDownload(item.videoId)
+                Snackbar.make(binding.root, R.string.msg_download_paused, Snackbar.LENGTH_SHORT).show()
+            }
+            else -> {
+                app.downloadManager.resumeOrRetryDownload(item)
+                Snackbar.make(binding.root, R.string.msg_download_resumed, Snackbar.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun setupControls() {
@@ -150,6 +174,9 @@ class LibraryFragment : Fragment() {
                 .setMessage(R.string.action_clear_confirm_body)
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.action_confirm_clear) { _, _ ->
+                    if (viewModel.activeTab.value == LibraryTab.DOWNLOADS) {
+                        (requireActivity().application as TubeLiteApp).downloadManager.clearAllLocalFiles()
+                    }
                     viewModel.clearCurrentTab()
                     Snackbar.make(
                         binding.root,
@@ -251,20 +278,98 @@ class LibraryFragment : Fragment() {
     }
 
     private fun showItemMenu(anchor: View, item: VideoEntity) {
+        val app = requireActivity().application as TubeLiteApp
+        val isDownloadsTab = viewModel.activeTab.value == LibraryTab.DOWNLOADS
+        val hasOfflineFile = item.hasPlayableOfflineFile()
+        val isActivelyDownloading = item.isActivelyDownloading()
+        val isPausedOrFailed = item.downloadStatus == VideoEntity.DOWNLOAD_STATUS_PAUSED ||
+            item.downloadStatus == VideoEntity.DOWNLOAD_STATUS_FAILED
+
         val popup = PopupMenu(requireContext(), anchor)
         popup.menuInflater.inflate(R.menu.video_item_menu, popup.menu)
-        popup.menu.findItem(R.id.menu_watch_later)?.title = if (item.isWatchLater) {
-            getString(R.string.msg_removed_watch_later)
-        } else {
-            getString(R.string.action_watch_later)
+
+        popup.menu.findItem(R.id.menu_play_offline)?.isVisible = isDownloadsTab && hasOfflineFile
+        popup.menu.findItem(R.id.menu_pause_download)?.isVisible = isDownloadsTab && isActivelyDownloading
+        popup.menu.findItem(R.id.menu_resume_download)?.apply {
+            isVisible = isDownloadsTab && !hasOfflineFile && !isActivelyDownloading
+            title = getString(
+                if (item.downloadStatus == VideoEntity.DOWNLOAD_STATUS_FAILED) {
+                    R.string.action_retry_download
+                } else {
+                    R.string.action_resume_download
+                }
+            )
         }
-        popup.menu.findItem(R.id.menu_bookmark)?.title = if (item.isBookmark) {
-            getString(R.string.msg_removed_bookmark)
-        } else {
-            getString(R.string.action_bookmark)
+        popup.menu.findItem(R.id.menu_save_device_downloads)?.isVisible =
+            isDownloadsTab && hasOfflineFile && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        popup.menu.findItem(R.id.menu_share_offline)?.isVisible = isDownloadsTab && hasOfflineFile
+        popup.menu.findItem(R.id.menu_watch_online)?.isVisible = isDownloadsTab
+        popup.menu.findItem(R.id.menu_cancel_download)?.isVisible =
+            isDownloadsTab && (isActivelyDownloading || isPausedOrFailed)
+        popup.menu.findItem(R.id.menu_remove)?.isVisible =
+            !(isDownloadsTab && (isActivelyDownloading || isPausedOrFailed))
+
+        popup.menu.findItem(R.id.menu_watch_later)?.apply {
+            isVisible = !isDownloadsTab
+            title = getString(if (item.isWatchLater) R.string.msg_removed_watch_later else R.string.action_watch_later)
         }
+        popup.menu.findItem(R.id.menu_bookmark)?.apply {
+            isVisible = !isDownloadsTab
+            title = getString(if (item.isBookmark) R.string.msg_removed_bookmark else R.string.action_bookmark)
+        }
+        popup.menu.findItem(R.id.menu_download_youtube)?.isVisible = !isDownloadsTab || !hasOfflineFile
+
         popup.setOnMenuItemClickListener { menuItem ->
             when (menuItem.itemId) {
+                R.id.menu_play_offline -> {
+                    startActivity(OfflinePlayerActivity.createIntent(requireContext(), item.videoId))
+                    true
+                }
+                R.id.menu_pause_download -> {
+                    app.downloadManager.pauseDownload(item.videoId)
+                    Snackbar.make(binding.root, R.string.msg_download_paused, Snackbar.LENGTH_SHORT).show()
+                    true
+                }
+                R.id.menu_resume_download -> {
+                    app.downloadManager.resumeOrRetryDownload(item)
+                    Snackbar.make(binding.root, R.string.msg_download_resumed, Snackbar.LENGTH_SHORT).show()
+                    true
+                }
+                R.id.menu_cancel_download -> {
+                    app.downloadManager.cancelDownload(item.videoId)
+                    Snackbar.make(binding.root, R.string.msg_download_cancelled, Snackbar.LENGTH_SHORT).show()
+                    true
+                }
+                R.id.menu_save_device_downloads -> {
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val res = app.downloadManager.exportToDeviceDownloads(item)
+                        res.onSuccess { name ->
+                            Snackbar.make(
+                                binding.root,
+                                getString(R.string.msg_saved_to_device_downloads, name),
+                                Snackbar.LENGTH_SHORT
+                            ).show()
+                        }.onFailure {
+                            Snackbar.make(binding.root, R.string.msg_save_to_device_failed, Snackbar.LENGTH_SHORT).show()
+                        }
+                    }
+                    true
+                }
+                R.id.menu_share_offline -> {
+                    val shareIntent = app.downloadManager.buildShareOfflineIntent(item)
+                    if (shareIntent != null) {
+                        runCatching {
+                            startActivity(Intent.createChooser(shareIntent, getString(R.string.action_share_offline_file)))
+                        }
+                    } else {
+                        Snackbar.make(binding.root, R.string.msg_offline_file_missing, Snackbar.LENGTH_SHORT).show()
+                    }
+                    true
+                }
+                R.id.menu_watch_online -> {
+                    host?.onOpenVideoFromLibrary(item.url)
+                    true
+                }
                 R.id.menu_watch_later -> {
                     viewModel.toggleWatchLater(item)
                     true
@@ -282,7 +387,11 @@ class LibraryFragment : Fragment() {
                     true
                 }
                 R.id.menu_remove -> {
-                    viewModel.removeFromCurrentTab(item.videoId)
+                    if (isDownloadsTab) {
+                        app.downloadManager.cancelDownload(item.videoId)
+                    } else {
+                        viewModel.removeFromCurrentTab(item.videoId)
+                    }
                     Snackbar.make(binding.root, R.string.msg_item_removed, Snackbar.LENGTH_SHORT).show()
                     true
                 }

@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -12,6 +13,7 @@ import com.example.R
 import com.example.data.local.VideoEntity
 import com.example.data.repository.LibraryTab
 import com.example.databinding.ItemVideoEntryBinding
+import com.example.download.VideoDownloadManager
 
 class VideoListAdapter(
     private val onItemClick: (VideoEntity) -> Unit,
@@ -73,19 +75,22 @@ class VideoListAdapter(
             if (isIncomplete && item.durationSec > 0) {
                 binding.thumbnailProgressBar.progress = item.progressPercent()
             }
-            binding.tvSavedTime.text = when {
-                tab == LibraryTab.DOWNLOADS && item.downloadQuality.isNotBlank() -> {
-                    val qualityBadge = ctx.getString(R.string.download_quality_badge, item.downloadQuality)
-                    if (relTime.isNotBlank()) "$relTime • $qualityBadge" else qualityBadge
+
+            if (tab == LibraryTab.DOWNLOADS) {
+                bindDownloadState(item, relTime)
+            } else {
+                binding.downloadProgressBar.visibility = View.GONE
+                binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.yt_text_secondary))
+                binding.tvSavedTime.text = when {
+                    isIncomplete -> {
+                        val resumeLabel = ctx.getString(
+                            R.string.history_resume_label,
+                            formatDuration(item.lastPositionSec)
+                        )
+                        if (relTime.isNotBlank()) "$relTime • $resumeLabel" else resumeLabel
+                    }
+                    else -> relTime
                 }
-                isIncomplete -> {
-                    val resumeLabel = ctx.getString(
-                        R.string.history_resume_label,
-                        formatDuration(item.lastPositionSec)
-                    )
-                    if (relTime.isNotBlank()) "$relTime • $resumeLabel" else resumeLabel
-                }
-                else -> relTime
             }
 
             binding.ivThumbnail.load(item.thumbnailUrl) {
@@ -96,6 +101,79 @@ class VideoListAdapter(
 
             binding.root.setOnClickListener { onItemClick(item) }
             binding.btnMore.setOnClickListener { view -> onMoreClick(view, item) }
+        }
+
+        private fun bindDownloadState(item: VideoEntity, relTime: String) {
+            val ctx = binding.root.context
+            val quality = item.downloadQuality.ifBlank { "HD" }
+            when (item.downloadStatus) {
+                VideoEntity.DOWNLOAD_STATUS_QUEUED -> {
+                    binding.downloadProgressBar.visibility = View.VISIBLE
+                    binding.downloadProgressBar.isIndeterminate = true
+                    binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.opt_blue_fg))
+                    binding.tvSavedTime.text = ctx.getString(R.string.download_status_queued, quality)
+                }
+                VideoEntity.DOWNLOAD_STATUS_DOWNLOADING -> {
+                    binding.downloadProgressBar.visibility = View.VISIBLE
+                    val indeterminate = item.downloadProgress <= 0 && item.totalBytes <= 0L
+                    binding.downloadProgressBar.isIndeterminate = indeterminate
+                    if (!indeterminate) {
+                        binding.downloadProgressBar.progress = item.downloadProgress.coerceIn(0, 100)
+                    }
+                    binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.opt_blue_fg))
+                    binding.tvSavedTime.text = if (item.totalBytes > 0L) {
+                        ctx.getString(
+                            R.string.download_status_downloading_size,
+                            item.downloadProgress,
+                            VideoDownloadManager.formatBytes(item.downloadedBytes),
+                            VideoDownloadManager.formatBytes(item.totalBytes)
+                        )
+                    } else {
+                        ctx.getString(R.string.download_status_downloading_pct, item.downloadProgress)
+                    }
+                }
+                VideoEntity.DOWNLOAD_STATUS_MUXING -> {
+                    binding.downloadProgressBar.visibility = View.VISIBLE
+                    binding.downloadProgressBar.isIndeterminate = true
+                    binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.opt_blue_fg))
+                    binding.tvSavedTime.text = ctx.getString(R.string.download_status_muxing, quality)
+                }
+                VideoEntity.DOWNLOAD_STATUS_PAUSED -> {
+                    binding.downloadProgressBar.visibility = View.VISIBLE
+                    binding.downloadProgressBar.isIndeterminate = false
+                    binding.downloadProgressBar.progress = item.downloadProgress.coerceIn(0, 100)
+                    binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.yt_text_secondary))
+                    binding.tvSavedTime.text = ctx.getString(R.string.download_status_paused, item.downloadProgress)
+                }
+                VideoEntity.DOWNLOAD_STATUS_FAILED -> {
+                    binding.downloadProgressBar.visibility = View.GONE
+                    binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.yt_red))
+                    binding.tvSavedTime.text = ctx.getString(R.string.download_status_failed)
+                }
+                VideoEntity.DOWNLOAD_STATUS_COMPLETED -> {
+                    binding.downloadProgressBar.visibility = View.GONE
+                    binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.opt_blue_fg))
+                    val sizeText = if (item.totalBytes > 0L) {
+                        VideoDownloadManager.formatBytes(item.totalBytes)
+                    } else ""
+                    val readyLabel = if (sizeText.isNotBlank()) {
+                        ctx.getString(R.string.download_status_ready, sizeText, quality)
+                    } else {
+                        ctx.getString(R.string.download_status_ready_nosize, quality)
+                    }
+                    binding.tvSavedTime.text = if (item.hasIncompleteProgress()) {
+                        "$readyLabel • ${ctx.getString(R.string.history_resume_label, formatDuration(item.lastPositionSec))}"
+                    } else {
+                        readyLabel
+                    }
+                }
+                else -> {
+                    binding.downloadProgressBar.visibility = View.GONE
+                    binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.yt_text_secondary))
+                    val badge = ctx.getString(R.string.download_quality_badge, quality)
+                    binding.tvSavedTime.text = if (relTime.isNotBlank()) "$relTime • $badge" else badge
+                }
+            }
         }
 
         private fun formatDuration(totalSeconds: Int): String {
