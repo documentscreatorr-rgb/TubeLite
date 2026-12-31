@@ -1653,8 +1653,8 @@ class AdBlockEngine(
             html[data-tubelite-landscape-watch="true"] #below,
             html[data-tubelite-landscape-watch="true"] .watch-below-the-player,
             html[data-tubelite-landscape-watch="true"] .related-chips-slot-wrapper {
-              display: none !important;
               visibility: hidden !important;
+              pointer-events: none !important;
             }
             html[data-tubelite-landscape-watch="true"] #player-container-id,
             html[data-tubelite-landscape-watch="true"] .player-container {
@@ -1747,6 +1747,21 @@ class AdBlockEngine(
             html[data-tubelite-landscape-watch="true"] #movie_player .ytp-bezel,
             html[data-tubelite-landscape-watch="true"] .ytp-bezel {
               z-index: 9998 !important;
+              pointer-events: none !important;
+            }
+            html[data-tubelite-locked="true"] #player-control-overlay,
+            html[data-tubelite-locked="true"] ytm-custom-control,
+            html[data-tubelite-locked="true"] ytm-player-controls-overlay,
+            html[data-tubelite-locked="true"] yt-player-controls-overlay,
+            html[data-tubelite-locked="true"] .player-controls-overlay,
+            html[data-tubelite-locked="true"] .player-controls-content,
+            html[data-tubelite-locked="true"] #movie_player .ytp-chrome-top,
+            html[data-tubelite-locked="true"] #movie_player .ytp-chrome-bottom,
+            html[data-tubelite-locked="true"] #movie_player .ytp-gradient-top,
+            html[data-tubelite-locked="true"] #movie_player .ytp-gradient-bottom,
+            html[data-tubelite-locked="true"] #movie_player .ytp-bezel {
+              opacity: 0 !important;
+              visibility: hidden !important;
               pointer-events: none !important;
             }
             html[data-tubelite-landscape-watch="true"] c3-overlay,
@@ -2275,6 +2290,10 @@ class AdBlockEngine(
           let lastVideoMenuOpen = null;
           let menuSurfaceInteractionAt = 0;
           let menuCloseGraceTimer = null;
+          let lastControlsVisible = null;
+          let controlsCheckTimers = [];
+          let controlsObserver = null;
+          let observedControlsSignature = '';
 
           const SKIP_SELECTORS = [
             '.ytp-skip-ad-button',
@@ -2433,6 +2452,9 @@ class AdBlockEngine(
           function handleVideoAdsFast() {
             const { player, video } = getActivePlayerAndVideo();
             if (player) attachPlayerObserver(player);
+            if (typeof attachControlsObserver === 'function') {
+              attachControlsObserver();
+            }
 
             if (!window.__tubeliteAdBlockEnabled) {
               if (adWasShowing) {
@@ -3377,6 +3399,12 @@ class AdBlockEngine(
             if (isPlaying) {
               reportProgress(false);
             }
+            if ((root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement) &&
+                typeof attachControlsObserver === 'function' &&
+                typeof reportPlayerControlsVisibility === 'function') {
+              attachControlsObserver();
+              reportPlayerControlsVisibility();
+            }
           }
 
           function reportSwipeRefresh() {
@@ -3608,6 +3636,149 @@ class AdBlockEngine(
               }
             }
           }
+
+          function isControlNodeHidden(el) {
+            if (!el || !el.isConnected) return true;
+            if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true' ||
+                el.getAttribute('data-is-controls-hidden') === 'true') {
+              return true;
+            }
+            if (el.classList && (
+                el.classList.contains('fadeout') ||
+                el.classList.contains('is-controls-hidden') ||
+                el.classList.contains('ytm-autohide'))) {
+              return true;
+            }
+            if (el.style && el.style.opacity !== '' && parseFloat(el.style.opacity) < 0.12) {
+              return true;
+            }
+            const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+            if (!st || st.display === 'none' || st.visibility === 'hidden' ||
+                st.pointerEvents === 'none' || parseFloat(st.opacity || '1') < 0.12) {
+              return true;
+            }
+            return false;
+          }
+
+          function detectPlayerControlsVisible() {
+            try {
+              if (!isDedicatedWatchPage() || root.getAttribute('data-tubelite-locked') === 'true') {
+                return false;
+              }
+              const mobileSelectors = '#player-control-overlay, ytm-custom-control, ytm-player-controls-overlay, yt-player-controls-overlay, .player-controls-overlay, #player-control-container';
+              const mobileNodes = document.querySelectorAll(mobileSelectors);
+              let hasMountedMobileHost = false;
+              for (let i = 0; i < mobileNodes.length; i++) {
+                const node = mobileNodes[i];
+                if (!node || !node.isConnected) continue;
+                const nst = window.getComputedStyle ? window.getComputedStyle(node) : null;
+                if (!nst || nst.display === 'none') continue;
+                hasMountedMobileHost = true;
+                if (isControlNodeHidden(node)) {
+                  return false;
+                }
+                const inner = node.querySelectorAll('.player-controls-content, .player-controls-middle, .player-controls-bottom');
+                for (let j = 0; j < inner.length; j++) {
+                  const child = inner[j];
+                  const cst = window.getComputedStyle ? window.getComputedStyle(child) : null;
+                  if (cst && cst.display !== 'none' && isControlNodeHidden(child)) {
+                    return false;
+                  }
+                }
+              }
+              if (hasMountedMobileHost) {
+                for (let i = 0; i < mobileNodes.length; i++) {
+                  const r = mobileNodes[i].getBoundingClientRect ? mobileNodes[i].getBoundingClientRect() : null;
+                  if (r && r.width > 20 && r.height > 20) return true;
+                }
+                return false;
+              }
+
+              const player = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+              if (!player) return false;
+              if (player.classList.contains('ytp-autohide') || player.classList.contains('ytp-autohide-active')) {
+                return false;
+              }
+              const chromeBottom = player.querySelector('.ytp-chrome-bottom');
+              if (chromeBottom) {
+                const bst = window.getComputedStyle ? window.getComputedStyle(chromeBottom) : null;
+                if (!bst || bst.display === 'none' || bst.visibility === 'hidden' || parseFloat(bst.opacity || '1') < 0.12) {
+                  return false;
+                }
+                const br = chromeBottom.getBoundingClientRect();
+                if (br.width > 20 && br.height > 10) return true;
+              }
+              return false;
+            } catch (_) {
+              return false;
+            }
+          }
+
+          function reportPlayerControlsVisibility() {
+            const inLandscape = root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement;
+            if (!inLandscape || !isDedicatedWatchPage()) return;
+            const visible = detectPlayerControlsVisible();
+            if (visible !== lastControlsVisible) {
+              lastControlsVisible = visible;
+              if (window.TubeLiteBridge && typeof window.TubeLiteBridge.setPlayerControlsVisible === 'function') {
+                window.TubeLiteBridge.setPlayerControlsVisible(visible);
+              }
+            }
+          }
+
+          function attachControlsObserver() {
+            try {
+              const targets = document.querySelectorAll(
+                '#player-control-overlay, ytm-custom-control, ytm-player-controls-overlay, yt-player-controls-overlay, .player-controls-overlay, #movie_player'
+              );
+              if (!targets || targets.length === 0) return;
+              let sig = '';
+              for (let i = 0; i < targets.length; i++) {
+                const el = targets[i];
+                sig += (el.tagName || '') + '#' + (el.id || '') + '|';
+              }
+              if (controlsObserver && sig === observedControlsSignature) return;
+              if (controlsObserver) {
+                controlsObserver.disconnect();
+              }
+              observedControlsSignature = sig;
+              controlsObserver = new MutationObserver(() => {
+                reportPlayerControlsVisibility();
+              });
+              for (let i = 0; i < targets.length; i++) {
+                controlsObserver.observe(targets[i], {
+                  subtree: true,
+                  attributes: true,
+                  attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-is-controls-hidden']
+                });
+              }
+            } catch (_) {}
+          }
+
+          function scheduleControlsVisibilityCheck() {
+            const inLandscape = root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement;
+            if (!inLandscape || !isDedicatedWatchPage()) return;
+            for (let i = 0; i < controlsCheckTimers.length; i++) {
+              clearTimeout(controlsCheckTimers[i]);
+            }
+            controlsCheckTimers = [];
+            reportPlayerControlsVisibility();
+            [20, 90, 240].forEach((ms) => {
+              const id = setTimeout(() => {
+                if (!document.hidden && isDedicatedWatchPage()) {
+                  attachControlsObserver();
+                  reportPlayerControlsVisibility();
+                }
+              }, ms);
+              controlsCheckTimers.push(id);
+            });
+          }
+
+          window.__tlDetectPlayerControlsVisible = detectPlayerControlsVisible;
+          window.__tlReportControlsVisibility = function() {
+            attachControlsObserver();
+            reportPlayerControlsVisibility();
+          };
 
           window.__tubeliteClearUserPause = function() {
             userPausedWatchKey = '';
@@ -3859,7 +4030,11 @@ class AdBlockEngine(
             window.__tlPipUserPaused = false;
             videoReadySentUrl = '';
             lastVideoMenuOpen = null;
+            lastControlsVisible = null;
+            observedControlsSignature = '';
             reportVideoMenuState();
+            attachControlsObserver();
+            reportPlayerControlsVisibility();
             if (isDedicatedWatchPage()) {
               lastUnmutedVideoSrc = '';
               scheduleWatchKickstarts();
@@ -3881,6 +4056,8 @@ class AdBlockEngine(
               reportVideoMetadata();
               reportPlaybackState();
               reportVideoMenuState();
+              attachControlsObserver();
+              reportPlayerControlsVisibility();
             }, 220);
           }
 
@@ -3901,6 +4078,8 @@ class AdBlockEngine(
             reportPlaybackState();
             reportSwipeRefresh();
             reportVideoMenuState();
+            attachControlsObserver();
+            reportPlayerControlsVisibility();
           };
 
           let debouncedMenuTimer = null;
@@ -3932,7 +4111,12 @@ class AdBlockEngine(
                   break;
                 }
               }
-              if (allInPlayer) return;
+              if (allInPlayer) {
+                if (root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement) {
+                  scheduleControlsVisibilityCheck();
+                }
+                return;
+              }
             }
             if (mutationsList && mutationsList.length > 0) {
               for (let i = 0; i < mutationsList.length; i++) {
@@ -3943,13 +4127,18 @@ class AdBlockEngine(
               }
             }
             scheduleDebouncedMenuCheck();
+            if (root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement) {
+              scheduleControlsVisibilityCheck();
+            }
             if (rafPending || throttleTimer) return;
             rafPending = true;
             throttleTimer = setTimeout(() => {
               throttleTimer = null;
               requestAnimationFrame(() => {
                 rafPending = false;
-                if (document.hidden || document.documentElement.hasAttribute('data-tubelite-zoom-active')) {
+                if (document.hidden ||
+                    document.documentElement.hasAttribute('data-tubelite-zoom-active') ||
+                    Date.now() < (window.__tlTransitionPauseUntil || 0)) {
                   return;
                 }
                 applyTubeLiteBranding(false);
@@ -4575,11 +4764,22 @@ class AdBlockEngine(
             releaseScrubberTouchLock();
             if (isDedicatedWatchPage()) {
               scheduleMenuStateChecks();
+              scheduleControlsVisibilityCheck();
             }
           }, true);
           document.addEventListener('touchcancel', releaseScrubberTouchLock, true);
           document.addEventListener('pointerup', releaseScrubberTouchLock, true);
           document.addEventListener('pointercancel', releaseScrubberTouchLock, true);
+          document.addEventListener('transitionend', (e) => {
+            if (!e || (e.propertyName !== 'opacity' && e.propertyName !== 'visibility')) return;
+            const inLandscape = root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement;
+            if (!inLandscape || !isDedicatedWatchPage()) return;
+            const t = e.target;
+            if (t && typeof t.closest === 'function' &&
+                t.closest('#player-control-overlay, ytm-custom-control, ytm-player-controls-overlay, yt-player-controls-overlay, .player-controls-overlay, #movie_player')) {
+              reportPlayerControlsVisibility();
+            }
+          }, true);
 
           document.addEventListener('dblclick', (e) => {
             if (!isDedicatedWatchPage()) return;
@@ -4608,6 +4808,7 @@ class AdBlockEngine(
 
             if (isDedicatedWatchPage()) {
               scheduleMenuStateChecks();
+              scheduleControlsVisibilityCheck();
             }
 
             // Ignore clicks inside editable fields, comment text, or the video player controls
@@ -4826,7 +5027,15 @@ class AdBlockEngine(
             attributeFilter: ['opened', 'open', 'hidden', 'style', 'class', 'aria-hidden', 'aria-expanded']
           });
 
-          // Lightweight settings-menu state check + playback/idle-fadeout safety net
+          // Lightweight settings-menu & landscape-controls visibility check
+          setInterval(() => {
+            if (document.hidden || !isDedicatedWatchPage()) return;
+            const inLandscape = root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement;
+            if (inLandscape) {
+              attachControlsObserver();
+              reportPlayerControlsVisibility();
+            }
+          }, 420);
           setInterval(() => {
             if (document.hidden || !isDedicatedWatchPage()) return;
             const inLandscape = root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement;
@@ -5016,6 +5225,7 @@ class AdBlockEngine(
           document.documentElement.removeAttribute('data-tubelite-mini-watch');
           document.documentElement.removeAttribute('data-tubelite-pip');
           document.documentElement.removeAttribute('data-tubelite-landscape-watch');
+          document.documentElement.removeAttribute('data-tubelite-locked');
           const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
           try { if (p && typeof p.stopVideo === 'function') p.stopVideo(); } catch (_) {}
           document.querySelectorAll('video').forEach(v => {
@@ -5159,6 +5369,8 @@ class AdBlockEngine(
         return """
         (function() {
           const root = document.documentElement;
+          const prev = root.getAttribute('data-tubelite-landscape-watch') === 'true';
+          window.__tlTransitionPauseUntil = Date.now() + 340;
           if ($flag) {
             root.setAttribute('data-tubelite-landscape-watch', 'true');
           } else {
@@ -5166,6 +5378,7 @@ class AdBlockEngine(
           }
           function wakeLandscapeControlsOnce() {
             try {
+              if (document.documentElement.getAttribute('data-tubelite-locked') === 'true') return;
               const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
               if (p && typeof p.wakeUpControls === 'function') p.wakeUpControls();
               const overlay = document.querySelector('#player-control-overlay, ytm-custom-control, .player-controls-overlay, #movie_player');
@@ -5174,12 +5387,87 @@ class AdBlockEngine(
               }
             } catch (_) {}
           }
-          try { window.dispatchEvent(new Event('resize')); } catch (_) {}
-          if ($flag) wakeLandscapeControlsOnce();
-          setTimeout(function() {
+          requestAnimationFrame(function() {
             try { window.dispatchEvent(new Event('resize')); } catch (_) {}
             if ($flag) wakeLandscapeControlsOnce();
-          }, 200);
+            if (typeof window.__tlReportControlsVisibility === 'function') {
+              window.__tlReportControlsVisibility();
+            }
+          });
+          if (window.__tlLandscapeResizeTimer) clearTimeout(window.__tlLandscapeResizeTimer);
+          window.__tlLandscapeResizeTimer = setTimeout(function() {
+            window.__tlLandscapeResizeTimer = null;
+            try { window.dispatchEvent(new Event('resize')); } catch (_) {}
+            if ($flag && !prev) wakeLandscapeControlsOnce();
+            if (typeof window.__tlReportControlsVisibility === 'function') {
+              window.__tlReportControlsVisibility();
+            }
+          }, 160);
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Toggles locked-screen mode in the active Watch/fullscreen WebView:
+     * - Locked: hides all player controls and overlays while keeping video playback untouched.
+     * - Unlocked: reveals controls and syncs their visibility back to Android so lock icon & controls appear together.
+     */
+    fun buildSetScreenLockedScript(locked: Boolean): String {
+        val flag = if (locked) "true" else "false"
+        return """
+        (function() {
+          const root = document.documentElement;
+          if ($flag) {
+            root.setAttribute('data-tubelite-locked', 'true');
+            if (typeof window.__tlReportControlsVisibility === 'function') {
+              window.__tlReportControlsVisibility();
+            }
+          } else {
+            root.removeAttribute('data-tubelite-locked');
+            try {
+              const p = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+              if (p && typeof p.wakeUpControls === 'function') p.wakeUpControls();
+              if (p && typeof p.showControls === 'function') p.showControls();
+              const overlay = document.querySelector('#player-control-overlay, ytm-custom-control, .player-controls-overlay, #movie_player');
+              if (overlay && typeof overlay.dispatchEvent === 'function') {
+                const evOpts = { bubbles: true, cancelable: true, view: window };
+                if (typeof PointerEvent === 'function') {
+                  overlay.dispatchEvent(new PointerEvent('pointermove', evOpts));
+                }
+                overlay.dispatchEvent(new MouseEvent('mousemove', evOpts));
+              }
+              setTimeout(function() {
+                if (document.documentElement.getAttribute('data-tubelite-locked') === 'true') return;
+                const vis = (typeof window.__tlDetectPlayerControlsVisible === 'function')
+                  ? window.__tlDetectPlayerControlsVisible()
+                  : true;
+                if (!vis) {
+                  const bg = document.querySelector('.player-controls-background, .player-controls-background-container, #player-control-overlay, ytm-custom-control');
+                  if (bg && typeof bg.click === 'function') {
+                    const lp = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
+                    const v = (lp && (lp.querySelector('video.html5-main-video') || lp.querySelector('video'))) || document.querySelector('video');
+                    const wasPlaying = !!(v && !v.paused && !v.ended);
+                    bg.click();
+                    if (wasPlaying && v && v.paused && !v.ended) {
+                      try {
+                        if (lp && typeof lp.playVideo === 'function') lp.playVideo();
+                        else {
+                          const pr = v.play();
+                          if (pr && typeof pr.catch === 'function') pr.catch(() => {});
+                        }
+                      } catch (_) {}
+                    }
+                  }
+                }
+                if (typeof window.__tlReportControlsVisibility === 'function') {
+                  window.__tlReportControlsVisibility();
+                }
+              }, 45);
+            } catch (_) {}
+            if (typeof window.__tlReportControlsVisibility === 'function') {
+              window.__tlReportControlsVisibility();
+            }
+          }
         })();
         """.trimIndent()
     }

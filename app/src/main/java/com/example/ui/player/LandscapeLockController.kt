@@ -30,6 +30,7 @@ class LandscapeLockController(
     var isButtonShowing: Boolean = false
         private set
 
+    private var isControlsSynced: Boolean = false
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { hideButtonSmoothly() }
 
@@ -40,8 +41,10 @@ class LandscapeLockController(
             setLocked(nextLocked)
             if (nextLocked) {
                 showButtonTemporarily(LOCK_CONFIRM_HIDE_MS)
+            } else if (isControlsSynced) {
+                showButtonIndefinitely()
             } else {
-                showButtonTemporarily(UNLOCK_CONFIRM_HIDE_MS)
+                showButtonTemporarily(AUTO_HIDE_MS)
             }
         }
 
@@ -56,10 +59,21 @@ class LandscapeLockController(
     fun setAvailability(available: Boolean) {
         isAvailable = available
         if (!available) {
+            isControlsSynced = false
             if (isLocked) {
                 setLocked(false)
             }
             hideButtonImmediately()
+        }
+    }
+
+    fun syncWithPlayerControls(controlsVisible: Boolean) {
+        isControlsSynced = true
+        if (!isAvailable || isLocked) return
+        if (controlsVisible) {
+            showButtonIndefinitely()
+        } else {
+            hideButtonSmoothly()
         }
     }
 
@@ -72,11 +86,24 @@ class LandscapeLockController(
         }
     }
 
+    fun showButtonIndefinitely() {
+        if (!isAvailable && !isLocked) return
+        handler.removeCallbacks(hideRunnable)
+        isButtonShowing = true
+        updateButtonUi()
+        revealButton()
+    }
+
     fun showButtonTemporarily(autoHideMs: Long = AUTO_HIDE_MS) {
         if (!isAvailable && !isLocked) return
         handler.removeCallbacks(hideRunnable)
         isButtonShowing = true
         updateButtonUi()
+        revealButton()
+        handler.postDelayed(hideRunnable, autoHideMs)
+    }
+
+    private fun revealButton() {
         lockButton.animate().cancel()
         if (!lockButton.isVisible) {
             lockButton.alpha = 0f
@@ -89,7 +116,6 @@ class LandscapeLockController(
         } else {
             lockButton.alpha = 1f
         }
-        handler.postDelayed(hideRunnable, autoHideMs)
     }
 
     fun hideButtonSmoothly() {
@@ -127,6 +153,7 @@ class LandscapeLockController(
 
     fun release() {
         handler.removeCallbacks(hideRunnable)
+        isControlsSynced = false
         if (isLocked) {
             isLocked = false
             lockShield.isVisible = false
@@ -148,8 +175,7 @@ class LandscapeLockController(
     }
 
     companion object {
-        private const val AUTO_HIDE_MS = 4000L
-        private const val LOCK_CONFIRM_HIDE_MS = 1800L
-        private const val UNLOCK_CONFIRM_HIDE_MS = 1300L
+        private const val AUTO_HIDE_MS = 3500L
+        private const val LOCK_CONFIRM_HIDE_MS = 1500L
     }
 }

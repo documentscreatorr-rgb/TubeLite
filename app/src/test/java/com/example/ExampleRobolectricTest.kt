@@ -814,4 +814,73 @@ class ExampleRobolectricTest {
         assertTrue("Expected swipe seek ($target) to stop strictly before duration 100s", target <= 98)
         assertEquals(target, controller.finishSeekGesture(commit = true))
     }
+
+    @Test
+    fun `landscape lock syncs with controls in unlock mode, shows lock-only on locked tap, and stays synced after unlock`() {
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainActivity = activityController.get()
+
+        val watchControllerField = MainActivity::class.java.getDeclaredField("watchMiniPlayerController").apply {
+            isAccessible = true
+        }
+        val watchController = watchControllerField.get(mainActivity) as WatchMiniPlayerController
+        val lockControllerField = MainActivity::class.java.getDeclaredField("landscapeLockController").apply {
+            isAccessible = true
+        }
+        val lockController = lockControllerField.get(mainActivity) as LandscapeLockController
+        val lockButton = mainActivity.findViewById<ImageButton>(R.id.btnLandscapeLock)
+        val lockShield = mainActivity.findViewById<View>(R.id.landscapeLockShield)
+
+        watchController.openVideo("https://m.youtube.com/watch?v=dQw4w9WgXcQ", startExpanded = true)
+        mainActivity.onWatchSimulatedFullscreenChanged(true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(lockController.isAvailable)
+        assertTrue(lockButton.isVisible)
+
+        // Unlock mode: stays open while controls stay visible (even beyond 3.5s)
+        mainActivity.onWatchPlayerControlsVisibilityChanged(true)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(4200))
+        assertTrue(lockController.isButtonShowing)
+        assertTrue(lockButton.isVisible)
+
+        // Controls hide on tap/autohide -> lock button hides together with them
+        mainActivity.onWatchPlayerControlsVisibilityChanged(false)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        assertFalse(lockController.isButtonShowing)
+        assertFalse(lockButton.isVisible)
+
+        // Controls reappear on tap -> lock button reappears together with them
+        mainActivity.onWatchPlayerControlsVisibilityChanged(true)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lockController.isButtonShowing)
+        assertTrue(lockButton.isVisible)
+
+        // Lock screen -> shield active, lock confirmation auto-hides leaving pure video
+        lockButton.performClick()
+        assertTrue(lockController.isLocked)
+        assertTrue(lockShield.isVisible)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1700))
+        assertFalse(lockButton.isVisible)
+
+        // Lock mode: controls reports are ignored; tapping shield reveals ONLY lock button
+        mainActivity.onWatchPlayerControlsVisibilityChanged(true)
+        assertFalse(lockButton.isVisible)
+        lockShield.performClick()
+        assertTrue(lockButton.isVisible)
+
+        // Unlock tap -> unlocks immediately, hides shield, and keeps lock button shown with woken controls
+        lockButton.performClick()
+        assertFalse(lockController.isLocked)
+        assertFalse(lockShield.isVisible)
+        assertTrue(lockController.isButtonShowing)
+        assertTrue(lockButton.isVisible)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(4200))
+        assertTrue(lockButton.isVisible)
+
+        // Tapping video after unlock hides woken controls & lock button together
+        mainActivity.onWatchPlayerControlsVisibilityChanged(false)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250))
+        assertFalse(lockButton.isVisible)
+    }
 }

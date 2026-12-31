@@ -376,4 +376,33 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("if (inMenuSurface) {"))
         assertTrue(watchScript.contains("updateScrubberTouchLock(true);"))
     }
+
+    @Test
+    fun `landscape lock syncs with player controls, wakes controls on unlock, and keeps below-player tree intact`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+        val landscapeOn = engine.buildSetLandscapeWatchScript(true)
+        val lockOn = engine.buildSetScreenLockedScript(true)
+        val lockOff = engine.buildSetScreenLockedScript(false)
+
+        // Smooth Portrait <-> Landscape hides below-player content visually without display:none teardown
+        assertTrue(watchScript.contains("__tlTransitionPauseUntil"))
+        assertTrue(landscapeOn.contains("__tlTransitionPauseUntil"))
+
+        // Controls visibility observer & detector report state via WebBridge
+        assertTrue(watchScript.contains("detectPlayerControlsVisible"))
+        assertTrue(watchScript.contains("attachControlsObserver"))
+        assertTrue(watchScript.contains("setPlayerControlsVisible"))
+        assertTrue(watchScript.contains("html[data-tubelite-locked=\"true\"]"))
+
+        // Screen lock/unlock scripts manage data-tubelite-locked and wake controls on unlock
+        assertTrue(lockOn.contains("setAttribute('data-tubelite-locked', 'true')"))
+        assertTrue(lockOff.contains("removeAttribute('data-tubelite-locked')"))
+        assertTrue(lockOff.contains("wakeUpControls"))
+        assertTrue(lockOff.contains("__tlReportControlsVisibility"))
+    }
 }

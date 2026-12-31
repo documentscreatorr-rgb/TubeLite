@@ -84,6 +84,7 @@ class WatchMiniPlayerController(
         fun onWatchProgressBarChanged(progress: Int)
         fun onWatchVideoMenuOpenChanged(isOpen: Boolean) {}
         fun onWatchSimulatedFullscreenChanged(isFullscreen: Boolean) {}
+        fun onWatchPlayerControlsVisibilityChanged(visible: Boolean) {}
         fun isFullscreenActive(): Boolean
         fun isLandscapeWatchActive(): Boolean
     }
@@ -165,6 +166,8 @@ class WatchMiniPlayerController(
     private var openedVideoAtMs = 0L
     private var lastManualSeekAtMs = 0L
     private var isNativeScrubbing = false
+    private var lastSurfaceBgColor: Int = 0
+    private var lastAppliedLandscapeWatch: Boolean? = null
 
     private var morphAnimator: ValueAnimator? = null
     private var isDismissingMini = false
@@ -294,6 +297,7 @@ class WatchMiniPlayerController(
         ignoreProgressUntilMs = 0L
         isDismissingMini = false
         hasInjectedLoad = false
+        lastAppliedLandscapeWatch = null
         watchWebView.alpha = 1f
         activeVideoId = videoId
         activeVideoUrl = watchUrl
@@ -390,7 +394,10 @@ class WatchMiniPlayerController(
         watchWebView.onResume()
         exitSimulatedFullscreen()
         safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))
-        safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(false))
+        if (lastAppliedLandscapeWatch == true || host.isLandscapeWatchActive()) {
+            lastAppliedLandscapeWatch = false
+            safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(false))
+        }
 
         state = WatchPlayerState.MINI
         updateSurfaceBackgroundForState()
@@ -480,7 +487,9 @@ class WatchMiniPlayerController(
                 safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(false))
                 applyExpandedCardLayout(clearTransform = true)
                 restoreWebViewMatchParent()
-                if (host.isLandscapeWatchActive()) {
+                val landscapeWatch = host.isLandscapeWatchActive()
+                lastAppliedLandscapeWatch = landscapeWatch
+                if (landscapeWatch) {
                     safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(true))
                 }
             }
@@ -595,6 +604,7 @@ class WatchMiniPlayerController(
         cancelMorphAnimator()
         interactiveDragStarted = false
         isDismissingMini = false
+        lastAppliedLandscapeWatch = null
         watchWebView.alpha = 1f
 
         if (isActive) {
@@ -772,7 +782,7 @@ class WatchMiniPlayerController(
         }
     }
 
-    fun updateExpandedBoundsForOrientation() {
+    fun updateExpandedBoundsForOrientation(forceWebResize: Boolean = false) {
         if (state == WatchPlayerState.EXPANDED && morphAnimator == null && !interactiveDragStarted) {
             applyExpandedCardLayout(clearTransform = true)
             restoreWebViewMatchParent()
@@ -780,18 +790,22 @@ class WatchMiniPlayerController(
                 syncLoadingOverlaySurface()
             }
             val landscapeWatch = host.isLandscapeWatchActive()
-            safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(landscapeWatch))
-            binding.miniPlayerCard.postDelayed({
-                if (isWebViewAlive && state == WatchPlayerState.EXPANDED) {
-                    safeEvalJs("try { window.dispatchEvent(new Event('resize')); } catch (_) {}")
-                }
-            }, 220L)
+            if (forceWebResize || lastAppliedLandscapeWatch != landscapeWatch) {
+                lastAppliedLandscapeWatch = landscapeWatch
+                safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(landscapeWatch))
+            }
         } else if (state == WatchPlayerState.MINI && morphAnimator == null) {
             binding.miniPlayerCard.post {
                 if (state == WatchPlayerState.MINI) {
                     applyMiniCardRestLayout()
                 }
             }
+        }
+    }
+
+    fun setScreenLocked(locked: Boolean) {
+        if (isWebViewAlive) {
+            safeEvalJs(adBlockEngine.buildSetScreenLockedScript(locked))
         }
     }
 
@@ -1314,6 +1328,8 @@ class WatchMiniPlayerController(
         watchWebView = fresh
         isWebViewAlive = false
         hasInjectedLoad = false
+        lastSurfaceBgColor = 0
+        lastAppliedLandscapeWatch = null
         return fresh
     }
 
@@ -1390,7 +1406,9 @@ class WatchMiniPlayerController(
             WatchPlayerState.EXPANDED -> {
                 safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(false))
                 safeEvalJs(adBlockEngine.buildSetPipModeScript(false))
-                safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(host.isLandscapeWatchActive()))
+                val landscapeWatch = host.isLandscapeWatchActive()
+                lastAppliedLandscapeWatch = landscapeWatch
+                safeEvalJs(adBlockEngine.buildSetLandscapeWatchScript(landscapeWatch))
             }
             WatchPlayerState.HIDDEN -> Unit
         }
@@ -1506,6 +1524,8 @@ class WatchMiniPlayerController(
         } else {
             android.graphics.Color.BLACK
         }
+        if (lastSurfaceBgColor == bgColor) return
+        lastSurfaceBgColor = bgColor
         binding.miniPlayerCard.setCardBackgroundColor(bgColor)
         binding.miniVideoContainer.setBackgroundColor(bgColor)
         binding.watchZoomContainer.setBackgroundColor(bgColor)
@@ -1517,29 +1537,43 @@ class WatchMiniPlayerController(
     private fun applyExpandedCardLayout(clearTransform: Boolean) {
         updateSurfaceBackgroundForState()
         val card = binding.miniPlayerCard
-        card.radius = 0f
-        card.strokeWidth = 0
-        card.cardElevation = 16f * density
+        if (card.radius != 0f) card.radius = 0f
+        if (card.strokeWidth != 0) card.strokeWidth = 0
+        val desiredElevation = 16f * density
+        if (card.cardElevation != desiredElevation) card.cardElevation = desiredElevation
         if (clearTransform) {
-            card.translationX = 0f
-            card.translationY = 0f
+            if (card.translationX != 0f) card.translationX = 0f
+            if (card.translationY != 0f) card.translationY = 0f
         }
         val lp = card.layoutParams as? ConstraintLayout.LayoutParams
         if (lp != null) {
             val bottomMargin = if (host.isLandscapeWatchActive() || host.isFullscreenActive()) 0 else portraitBottomInsetPx
-            lp.width = 0
-            lp.height = 0
-            lp.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
-            lp.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
-            lp.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
-            lp.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
-            lp.bottomToTop = ConstraintLayout.LayoutParams.UNSET
-            lp.setMargins(0, 0, 0, bottomMargin)
-            card.layoutParams = lp
+            val changed = lp.width != 0 ||
+                lp.height != 0 ||
+                lp.topToTop != ConstraintLayout.LayoutParams.PARENT_ID ||
+                lp.startToStart != ConstraintLayout.LayoutParams.PARENT_ID ||
+                lp.endToEnd != ConstraintLayout.LayoutParams.PARENT_ID ||
+                lp.bottomToBottom != ConstraintLayout.LayoutParams.PARENT_ID ||
+                lp.bottomToTop != ConstraintLayout.LayoutParams.UNSET ||
+                lp.leftMargin != 0 ||
+                lp.topMargin != 0 ||
+                lp.rightMargin != 0 ||
+                lp.bottomMargin != bottomMargin
+            if (changed) {
+                lp.width = 0
+                lp.height = 0
+                lp.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                lp.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                lp.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+                lp.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+                lp.bottomToTop = ConstraintLayout.LayoutParams.UNSET
+                lp.setMargins(0, 0, 0, bottomMargin)
+                card.layoutParams = lp
+            }
         }
-        binding.miniTouchOverlay.isVisible = false
-        binding.miniControlsOverlay.isVisible = false
-        binding.miniPlayerProgress.isVisible = false
+        if (binding.miniTouchOverlay.isVisible) binding.miniTouchOverlay.isVisible = false
+        if (binding.miniControlsOverlay.isVisible) binding.miniControlsOverlay.isVisible = false
+        if (binding.miniPlayerProgress.isVisible) binding.miniPlayerProgress.isVisible = false
         updateBufferingUi()
     }
 
@@ -2098,6 +2132,11 @@ class WatchMiniPlayerController(
             lastManualSeekAtMs = android.os.SystemClock.uptimeMillis()
             cancelPendingSeekRetry()
         }
+    }
+
+    override fun onPlayerControlsVisibilityChanged(visible: Boolean) {
+        if (!isActive) return
+        host.onWatchPlayerControlsVisibilityChanged(visible)
     }
 
     companion object {
