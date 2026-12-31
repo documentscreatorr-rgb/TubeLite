@@ -178,10 +178,22 @@ class LibraryRepository(
         _appSettings.value = defaults
     }
 
+    private var lastBlockedCountPersistedAtMs = 0L
+    private var lastPersistedBlockedCount = -1
+
     fun setBlockedCount(count: Int) {
         val safe = count.coerceAtLeast(0)
-        prefs.edit().putInt(KEY_BLOCKED_COUNT, safe).apply()
         _blockedCount.value = safe
+        val now = android.os.SystemClock.uptimeMillis()
+        if (safe == 0 ||
+            lastPersistedBlockedCount < 0 ||
+            kotlin.math.abs(safe - lastPersistedBlockedCount) >= 8 ||
+            (now - lastBlockedCountPersistedAtMs) >= 2500L
+        ) {
+            lastPersistedBlockedCount = safe
+            lastBlockedCountPersistedAtMs = now
+            prefs.edit().putInt(KEY_BLOCKED_COUNT, safe).apply()
+        }
     }
 
     fun observeVideoByUrl(url: String?): Flow<VideoEntity?>? {

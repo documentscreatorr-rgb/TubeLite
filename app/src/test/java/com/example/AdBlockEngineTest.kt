@@ -304,4 +304,27 @@ class AdBlockEngineTest {
         assertFalse(watchScript.contains("'yt-list-item-view-model',"))
         assertTrue(watchScript.contains("st.pointerEvents === 'none'"))
     }
+
+    @Test
+    fun `double-tap seeking never locks userPausedWatchKey, resumes after seeked or canplay, and avoids full wildcard shadow scans`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        // Double-tap & seeking listeners prevent false pause locks and resume after buffering
+        assertTrue(watchScript.contains("document.addEventListener('dblclick'"))
+        assertTrue(watchScript.contains("document.addEventListener('seeking'"))
+        assertTrue(watchScript.contains("document.addEventListener('seeked'"))
+        assertTrue(watchScript.contains("seekResumePendingUntil"))
+        assertTrue(watchScript.contains("isSeekPause"))
+        assertTrue(watchScript.contains("if (!miniOrPip && !inSeekResume && video && (video.currentTime || 0) >= 3.0) return;"))
+
+        // Performance guards: no wildcard '*' scan inside queryAllDeep, throttled recolor & timeupdate
+        assertFalse(watchScript.contains("fullScan ? '*' : SHADOW_HOST_HINT"))
+        assertTrue(watchScript.contains("lastRecolorAt"))
+        assertTrue(watchScript.contains("lastTimeUpdateCheckAt"))
+    }
 }
