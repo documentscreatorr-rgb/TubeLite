@@ -327,4 +327,34 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("lastRecolorAt"))
         assertTrue(watchScript.contains("lastTimeUpdateCheckAt"))
     }
+
+    @Test
+    fun `seek pipeline prevents AbortError muting, double-seek overwrites, and slider cancellation`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+        val mainSeek = engine.buildMainSeekByScript(10)
+        val absSeek = engine.buildSeekAbsoluteScript(125)
+        val endScrub = engine.buildEndNativeScrubScript(125)
+
+        // Never mute/re-play on AbortError during MSE seek; only fallback on NotAllowedError
+        assertTrue(watchScript.contains("err && err.name === 'NotAllowedError'"))
+        // Never call playVideo/play while browser is mid-seek; coalesce seeked resumes cleanly
+        assertTrue(watchScript.contains("if (!video || video.ended || video.seeking) return;"))
+        assertTrue(watchScript.contains("scheduleCleanSeekResume(160)"))
+        // Slider touch-action none CSS & native bridge lock prevent Chromium touchcancel / gesture hijack
+        assertTrue(watchScript.contains("touch-action: none !important;"))
+        assertTrue(watchScript.contains("setScrubberTouchActive"))
+
+        // When p.seekTo exists, do not run conflicting 160-170ms v.currentTime overwrite timers
+        assertFalse(mainSeek.contains("Math.abs(nowCur - target) > 3.5"))
+        assertFalse(absSeek.contains("Math.abs(nowCur - target) > 3.5"))
+        assertFalse(endScrub.contains("Math.abs(nowCur - target) > 3.5"))
+        // Clamp seeks away from EOF so slider/swipe doesn't accidentally finish playback
+        assertTrue(absSeek.contains("Math.min(dur - 1.5, target)"))
+        assertTrue(endScrub.contains("Math.min(dur - 1.5, target)"))
+    }
 }

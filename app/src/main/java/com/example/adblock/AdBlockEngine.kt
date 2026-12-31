@@ -1835,6 +1835,23 @@ class AdBlockEngine(
             html[data-tubelite-native-scrub="true"] .ytm-progress-bar-line {
               opacity: 1 !important;
             }
+            /* Prevent Chromium WebView scroll/touch-slop cancellation when dragging YouTube's time slider */
+            .ytp-progress-bar-container,
+            .ytp-progress-bar,
+            .ytp-progress-bar-padding,
+            ytm-progress-bar,
+            .ytm-progress-bar,
+            .ytm-progress-bar-line,
+            .progress-bar-line,
+            .ytProgressBarHost,
+            .ytProgressBarLineProgressBarLine,
+            .ytp-scrubber-container,
+            .ytp-scrubber-button,
+            [role="slider"] {
+              touch-action: none !important;
+              -webkit-user-select: none !important;
+              user-select: none !important;
+            }
 
             /* TubeLite Blue YouTube Web & Player Accent Theme (blueish feed/pages/sheets, pure black video player) */
             :root,
@@ -2192,6 +2209,8 @@ class AdBlockEngine(
           let prevPlayerTapAt = 0;
           let lastNonSeekPauseSetAt = 0;
           let seekResumePendingUntil = 0;
+          let seekResumeTimer = null;
+          let scrubberTouchActive = false;
           let lastRecolorAt = 0;
           let lastTimeUpdateCheckAt = 0;
           let lastVideoMenuOpen = null;
@@ -3154,22 +3173,25 @@ class AdBlockEngine(
           }
 
           function playVideoSafely(player, video) {
-            if (video && video.ended) return;
+            if (!video || video.ended || video.seeking) return;
+            const pState = (player && typeof player.getPlayerState === 'function') ? player.getPlayerState() : -1;
             try {
-              if (player && typeof player.playVideo === 'function') {
+              if (player && typeof player.playVideo === 'function' && pState !== 1 && pState !== 3) {
                 player.playVideo();
               }
             } catch (_) {}
-            if (video && video.paused) {
+            if (video.paused && !video.seeking && pState !== 3) {
               try {
                 const p = video.play();
                 if (p && typeof p.catch === 'function') {
-                  p.catch(() => {
-                    try {
-                      video.muted = true;
-                      const p2 = video.play();
-                      if (p2 && typeof p2.catch === 'function') p2.catch(() => {});
-                    } catch (_) {}
+                  p.catch((err) => {
+                    if (err && err.name === 'NotAllowedError') {
+                      try {
+                        video.muted = true;
+                        const p2 = video.play();
+                        if (p2 && typeof p2.catch === 'function') p2.catch(() => {});
+                      } catch (_) {}
+                    }
                   });
                 }
               } catch (_) {}
@@ -3188,15 +3210,18 @@ class AdBlockEngine(
               lastKickstartAt = 0;
               watchLoadStartedAt = Date.now();
             }
-            if (video && (video.ended || !video.paused)) return;
+            if (video && (video.ended || !video.paused || video.seeking)) return;
             const miniOrPip = !!(window.__tlWatchMiniActive || window.__tlPipActive);
             const inSeekResume = Date.now() < seekResumePendingUntil;
             if (!miniOrPip && !inSeekResume && video && (video.currentTime || 0) >= 3.0) return;
 
+            const now = Date.now();
+            if ((now - lastMediaSeekAt) < 200 || (now - lastDoubleTapSeekAt) < 260) return;
+
             const pState = (player && typeof player.getPlayerState === 'function') ? player.getPlayerState() : -1;
             if (pState === 1 && (!video || !video.paused)) return;
+            if (inSeekResume && pState === 3) return;
 
-            const now = Date.now();
             const inStartupWindow = (now - watchLoadStartedAt) < 15000;
             if (!miniOrPip && !inSeekResume && !inStartupWindow && kickstartAttempts >= 60) return;
             if ((now - lastKickstartAt) < 110) return;
@@ -3234,9 +3259,11 @@ class AdBlockEngine(
             }
           }
 
-          function reportPlaybackState() {
+          function reportPlaybackState(skipKickstart) {
             const { player, video } = getActivePlayerAndVideo();
-            maybeKickstartWatchVideo(player, video);
+            if (!skipKickstart) {
+              maybeKickstartWatchVideo(player, video);
+            }
             ensureAutoUnmuted(player, video);
             const rawPlaying = !!(video && !video.paused && !video.ended && !adWasShowing);
             const ready = !!(video && video.readyState >= 2);
@@ -3254,11 +3281,13 @@ class AdBlockEngine(
               if (window.TubeLiteBridge) window.TubeLiteBridge.setPlayingState(isPlaying);
               if (!isPlaying) reportProgress(true);
             }
+            const postSeekGrace = !!(video && (video.seeking || (Date.now() - lastMediaSeekAt) < 420) && video.readyState >= 2);
             const isBuffering = !!(
               isDedicatedWatchPage() &&
               video &&
               !video.ended &&
               !adWasShowing &&
+              !postSeekGrace &&
               location.href !== userPausedWatchKey &&
               !window.__tlPipUserPaused &&
               (video.readyState < 2 || (!video.paused && video.readyState < 3))
@@ -3502,12 +3531,17 @@ class AdBlockEngine(
           };
 
           window.__tubeliteSeekTo = function(targetSec) {
+            if ((Date.now() - (window.__tlLastUserSeekAt || 0)) < 10000) {
+              return true;
+            }
             const { player, video } = getActivePlayerAndVideo();
             if (!video) return false;
-            const sec = Number(targetSec) || 0;
+            let sec = Number(targetSec) || 0;
             if (sec < 0) return false;
             if (video.readyState >= 1) {
               try {
+                const dur = Number.isFinite(video.duration) ? video.duration : 0;
+                if (dur > 3) sec = Math.min(dur - 1.5, sec);
                 if (player && typeof player.seekTo === 'function') {
                   player.seekTo(sec, true);
                 } else {
@@ -3517,7 +3551,7 @@ class AdBlockEngine(
                     location.href !== userPausedWatchKey &&
                     location.href !== window.__tlUserPausedWatchKey &&
                     !window.__tlPipUserPaused &&
-                    video.paused && !video.ended) {
+                    video.paused && !video.ended && !video.seeking) {
                   playVideoSafely(player, video);
                 }
                 return true;
@@ -3801,12 +3835,13 @@ class AdBlockEngine(
           }
 
           function onRootMutations(mutationsList) {
-            // Fast-path exit on high-frequency scrubber/time/caption DOM updates inside the video player
+            // Fast-path exit on high-frequency scrubber/time/caption/double-tap ripple DOM updates inside the video player
             if (mutationsList && mutationsList.length > 0 && mutationsList.length <= 24) {
               let allInPlayer = true;
               for (let i = 0; i < mutationsList.length; i++) {
                 const t = mutationsList[i].target;
-                if (!t || typeof t.closest !== 'function' || !t.closest('#movie_player, .html5-video-player, ytm-custom-control')) {
+                if (!t || typeof t.closest !== 'function' ||
+                    !t.closest('#movie_player, .html5-video-player, #player-container-id, .player-container, #player-control-overlay, ytm-custom-control, ytm-player-controls-overlay, yt-player-controls-overlay, .player-controls-overlay, ytm-player')) {
                   allInPlayer = false;
                   break;
                 }
@@ -3935,6 +3970,30 @@ class AdBlockEngine(
             handleVideoAdsFast();
             reportPlaybackState();
           }, true);
+          function clearSeekResumeTimer() {
+            if (seekResumeTimer) {
+              clearTimeout(seekResumeTimer);
+              seekResumeTimer = null;
+            }
+          }
+          function scheduleCleanSeekResume(delayMs) {
+            clearSeekResumeTimer();
+            const targetHref = location.href;
+            seekResumeTimer = setTimeout(() => {
+              seekResumeTimer = null;
+              if (location.href !== targetHref || !isDedicatedWatchPage() || adWasShowing ||
+                  targetHref === userPausedWatchKey || targetHref === window.__tlUserPausedWatchKey ||
+                  window.__tlPipUserPaused) {
+                return;
+              }
+              const latest = getActivePlayerAndVideo();
+              if (latest.video && latest.video.paused && !latest.video.seeking &&
+                  !latest.video.ended && latest.video.readyState >= 2 &&
+                  !isActiveAdState(latest.player) && Date.now() < seekResumePendingUntil) {
+                playVideoSafely(latest.player, latest.video);
+              }
+            }, delayMs);
+          }
           document.addEventListener('canplay', () => {
             lastKickstartAt = 0;
             handleVideoAdsFast();
@@ -3946,17 +4005,19 @@ class AdBlockEngine(
                 location.href !== window.__tlUserPausedWatchKey &&
                 !window.__tlPipUserPaused) {
               const { player, video } = getActivePlayerAndVideo();
-              if (video && video.paused && !video.ended) {
+              if (video && video.paused && !video.seeking && !video.ended) {
                 playVideoSafely(player, video);
               }
             }
-            reportPlaybackState();
+            reportPlaybackState(false);
           }, true);
           document.addEventListener('seeking', (e) => {
             const tgt = e.target;
             if (!tgt || tgt.tagName !== 'VIDEO' || !isDedicatedWatchPage()) return;
+            clearSeekResumeTimer();
             const now = Date.now();
             lastMediaSeekAt = now;
+            window.__tlLastUserSeekAt = now;
             const explicitPauseRecent = (now - lastExplicitPauseBtnAt) < 1500;
             const autoGuessedPause = (now - lastNonSeekPauseSetAt) < 1500 && !explicitPauseRecent;
             if (autoGuessedPause) {
@@ -3976,6 +4037,7 @@ class AdBlockEngine(
             if (!tgt || tgt.tagName !== 'VIDEO' || !isDedicatedWatchPage()) return;
             const now = Date.now();
             lastMediaSeekAt = now;
+            window.__tlLastUserSeekAt = now;
             lastKickstartAt = 0;
             handleVideoAdsFast();
             if (!adWasShowing &&
@@ -3983,28 +4045,26 @@ class AdBlockEngine(
                 location.href !== userPausedWatchKey &&
                 location.href !== window.__tlUserPausedWatchKey &&
                 (now - lastExplicitPauseBtnAt) > 1500) {
-              const { player, video } = getActivePlayerAndVideo();
+              const { video } = getActivePlayerAndVideo();
               if (video && video.paused && !video.ended) {
                 seekResumePendingUntil = now + 5000;
-                playVideoSafely(player, video);
-                setTimeout(() => {
-                  if (location.href === userPausedWatchKey || location.href === window.__tlUserPausedWatchKey || window.__tlPipUserPaused) return;
-                  const latest = getActivePlayerAndVideo();
-                  if (latest.video && latest.video.paused && !latest.video.ended && !isActiveAdState(latest.player) && Date.now() < seekResumePendingUntil) {
-                    playVideoSafely(latest.player, latest.video);
-                  }
-                }, 130);
+                scheduleCleanSeekResume(160);
               }
             }
-            reportPlaybackState();
+            reportPlaybackState(true);
           }, true);
           document.addEventListener('playing', () => {
+            clearSeekResumeTimer();
             seekResumePendingUntil = 0;
             handleVideoAdsFast();
-            reportPlaybackState();
+            reportPlaybackState(true);
           }, true);
-          document.addEventListener('waiting', reportPlaybackState, true);
-          document.addEventListener('volumechange', reportPlaybackState, true);
+          document.addEventListener('waiting', () => {
+            reportPlaybackState(true);
+          }, true);
+          document.addEventListener('volumechange', () => {
+            reportPlaybackState(true);
+          }, true);
           document.addEventListener('durationchange', handleVideoAdsFast, true);
           document.addEventListener('timeupdate', () => {
             const now = Date.now();
@@ -4029,7 +4089,7 @@ class AdBlockEngine(
                 setTimeout(() => {
                   if ((!window.__tlWatchMiniActive && !window.__tlPipActive) || window.__tlPipUserPaused) return;
                   const latest = getActivePlayerAndVideo();
-                  if (latest.video && latest.video.paused && !latest.video.ended && !isActiveAdState(latest.player)) {
+                  if (latest.video && latest.video.paused && !latest.video.seeking && !latest.video.ended && !isActiveAdState(latest.player)) {
                     playVideoSafely(latest.player, latest.video);
                   }
                 }, 90);
@@ -4043,6 +4103,7 @@ class AdBlockEngine(
                 } else {
                   seekResumePendingUntil = 0;
                 }
+                clearSeekResumeTimer();
                 cancelWatchKickstarts();
               } else if (video && !video.ended && !nearVideoEnd &&
                   location.href !== userPausedWatchKey &&
@@ -4053,16 +4114,19 @@ class AdBlockEngine(
                   if (location.href !== targetHref || !isDedicatedWatchPage() ||
                       targetHref === userPausedWatchKey || targetHref === window.__tlUserPausedWatchKey) return;
                   const latest = getActivePlayerAndVideo();
-                  if (latest.video && latest.video.paused && !latest.video.ended && !isActiveAdState(latest.player)) {
+                  if (latest.video && latest.video.paused && !latest.video.seeking && !latest.video.ended &&
+                      (Date.now() - lastMediaSeekAt) >= 280 && (Date.now() - lastDoubleTapSeekAt) >= 320 &&
+                      !isActiveAdState(latest.player)) {
                     lastKickstartAt = 0;
                     maybeKickstartWatchVideo(latest.player, latest.video);
                   }
-                }, 100);
+                }, 120);
               }
             }
-            reportPlaybackState();
+            reportPlaybackState(true);
           }, true);
           document.addEventListener('ended', () => {
+            clearSeekResumeTimer();
             seekResumePendingUntil = 0;
             if (!window.__tubeliteSettings || !window.__tubeliteSettings.loopVideo) {
               userPausedWatchKey = '';
@@ -4071,7 +4135,7 @@ class AdBlockEngine(
               kickstartAttempts = 0;
             }
             handleVideoAdsFast();
-            reportPlaybackState();
+            reportPlaybackState(true);
           }, true);
 
           // Prevent YouTube mobile web from auto-pausing playback during Mini-Player or Android PiP transitions
@@ -4337,12 +4401,42 @@ class AdBlockEngine(
             scheduleMenuStateChecks();
           }
 
+          const SCRUB_SELECTOR = '.ytp-progress-bar-container, .ytp-progress-bar, .ytp-progress-bar-padding, ytm-progress-bar, .ytm-progress-bar, .ytm-progress-bar-line, .progress-bar-line, .ytProgressBarHost, .ytProgressBarLineProgressBarLine, .ytp-scrubber-container, .ytp-scrubber-button, [role="slider"], [class*="progress-bar" i], [class*="ProgressBar" i], [class*="scrubber" i], [class*="playhead" i], .player-controls-bottom, .ytp-chrome-bottom';
+          function isSliderTouchTarget(target, path, clientY) {
+            if (findInPathOrClosest(target, path, SCRUB_SELECTOR)) return true;
+            if (Number.isFinite(clientY) && isDedicatedWatchPage()) {
+              const box = document.querySelector('#movie_player, .html5-video-player, #player-container-id, ytm-player');
+              if (box && typeof box.getBoundingClientRect === 'function') {
+                const r = box.getBoundingClientRect();
+                if (r.height > 40 && clientY >= (r.top + r.height * 0.68) && clientY <= (r.bottom + 12)) {
+                  return true;
+                }
+              }
+            }
+            return false;
+          }
+          function updateScrubberTouchLock(active) {
+            if (scrubberTouchActive === active) return;
+            scrubberTouchActive = active;
+            if (active) {
+              window.__tlSeekGen = (window.__tlSeekGen || 0) + 1;
+              window.__tlLastUserSeekAt = Date.now();
+            }
+            if (window.TubeLiteBridge && typeof window.TubeLiteBridge.setScrubberTouchActive === 'function') {
+              window.TubeLiteBridge.setScrubberTouchActive(active);
+            }
+          }
+
           document.addEventListener('touchstart', (e) => {
             try {
               const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
               const target = (path && path.length > 0 ? path[0] : e.target);
               if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
                 window.__tlLastPlayerTouchAt = Date.now();
+                const ty = e.touches && e.touches[0] ? e.touches[0].clientY : NaN;
+                if (isSliderTouchTarget(target, path, ty)) {
+                  updateScrubberTouchLock(true);
+                }
               }
             } catch (_) {}
             handleMenuSurfaceTouchHint(e);
@@ -4355,6 +4449,9 @@ class AdBlockEngine(
             handleMenuSurfaceTouchHint(e);
             if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
               window.__tlLastPlayerTouchAt = Date.now();
+              if (isSliderTouchTarget(target, path, e.clientY)) {
+                updateScrubberTouchLock(true);
+              }
               if (e.isTrusted === true && isDedicatedWatchPage()) {
                 const { video } = getActivePlayerAndVideo();
                 if (isExplicitPlayPauseButton(target, path)) {
@@ -4371,11 +4468,21 @@ class AdBlockEngine(
             }
           }, true);
 
+          function releaseScrubberTouchLock() {
+            if (scrubberTouchActive) {
+              window.__tlLastUserSeekAt = Date.now();
+              updateScrubberTouchLock(false);
+            }
+          }
           document.addEventListener('touchend', () => {
+            releaseScrubberTouchLock();
             if (isDedicatedWatchPage()) {
               scheduleMenuStateChecks();
             }
           }, true);
+          document.addEventListener('touchcancel', releaseScrubberTouchLock, true);
+          document.addEventListener('pointerup', releaseScrubberTouchLock, true);
+          document.addEventListener('pointercancel', releaseScrubberTouchLock, true);
 
           document.addEventListener('dblclick', (e) => {
             if (!isDedicatedWatchPage()) return;
@@ -4385,6 +4492,7 @@ class AdBlockEngine(
             if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
               const now = Date.now();
               lastDoubleTapSeekAt = now;
+              window.__tlLastUserSeekAt = now;
               lastUserPlayerTapAt = 0;
               if (location.href !== userPausedWatchKey &&
                   location.href !== window.__tlUserPausedWatchKey &&
@@ -4435,12 +4543,13 @@ class AdBlockEngine(
                 const clickedSeekOrScrub = !isExplicitPlayPause && !!findInPathOrClosest(
                   target,
                   path,
-                  '.ytp-progress-bar, .ytp-progress-bar-container, .progress-bar, .ytProgressBarLineProgressBar, .ytm-double-tap-seek, .double-tap-seek-overlay, [class*="double-tap" i], [class*="seek" i]'
+                  '.ytp-progress-bar, .ytp-progress-bar-container, .ytp-progress-bar-padding, ytm-progress-bar, .ytm-progress-bar, .ytm-progress-bar-line, .progress-bar, .progress-bar-line, .ytProgressBarHost, .ytProgressBarLineProgressBar, .ytProgressBarLineProgressBarLine, .ytp-scrubber-container, .ytp-scrubber-button, [role="slider"], [class*="progress-bar" i], [class*="ProgressBar" i], [class*="scrubber" i], [class*="playhead" i], .ytm-double-tap-seek, .double-tap-seek-overlay, [class*="double-tap" i], [class*="seek" i]'
                 );
                 const isDoubleTapTiming = !isExplicitPlayPause && (nowTap - prevPlayerTapAt) < 480;
                 prevPlayerTapAt = nowTap;
                 if (isDoubleTapTiming || clickedSeekOrScrub) {
                   lastDoubleTapSeekAt = nowTap;
+                  window.__tlLastUserSeekAt = nowTap;
                   lastUserPlayerTapAt = 0;
                   if (location.href !== userPausedWatchKey &&
                       location.href !== window.__tlUserPausedWatchKey &&
@@ -4917,28 +5026,20 @@ class AdBlockEngine(
           const pCur = (p && typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : NaN;
           const cur = (Number.isFinite(pCur) && pCur >= 0) ? pCur : (Number.isFinite(v.currentTime) ? v.currentTime : 0);
           let target = Math.max(0, cur + ($deltaSeconds));
-          if (dur > 1) target = Math.min(dur - 0.5, target);
+          if (dur > 3) target = Math.min(dur - 1.5, target);
+          else if (dur > 1) target = Math.min(dur - 0.5, target);
           try {
+            window.__tlLastUserSeekAt = Date.now();
             window.__tlSeekGen = (window.__tlSeekGen || 0) + 1;
-            const gen = window.__tlSeekGen;
             if (p && typeof p.seekTo === 'function') {
               p.seekTo(target, true);
-              setTimeout(() => {
-                if (window.__tlSeekGen !== gen) return;
-                try {
-                  const nowCur = (typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : v.currentTime;
-                  if (Number.isFinite(nowCur) && Math.abs(nowCur - target) > 3.5 && v.readyState >= 1) {
-                    v.currentTime = target;
-                  }
-                } catch (_) {}
-              }, 160);
             } else if (v.readyState >= 1) {
               v.currentTime = target;
             }
             if (window.TubeLiteBridge) {
               window.TubeLiteBridge.reportPlaybackProgress(location.href, target, dur);
             }
-            if (!window.__tlPipUserPaused && v.paused && !v.ended) {
+            if (!window.__tlPipUserPaused && v.paused && !v.seeking && !v.ended) {
               if (p && typeof p.playVideo === 'function') p.playVideo();
               else {
                 const pr = v.play();
@@ -5330,20 +5431,12 @@ class AdBlockEngine(
               const pDur = (p && typeof p.getDuration === 'function') ? p.getDuration() : NaN;
               const dur = (Number.isFinite(pDur) && pDur > 0) ? pDur : (Number.isFinite(v.duration) ? v.duration : 0);
               let target = Math.max(0, explicitTarget);
-              if (dur > 1) target = Math.min(dur - 0.3, target);
+              if (dur > 3) target = Math.min(dur - 1.5, target);
+              else if (dur > 1) target = Math.min(dur - 0.5, target);
+              window.__tlLastUserSeekAt = Date.now();
               window.__tlSeekGen = (window.__tlSeekGen || 0) + 1;
-              const gen = window.__tlSeekGen;
               if (p && typeof p.seekTo === 'function') {
                 p.seekTo(target, true);
-                setTimeout(() => {
-                  if (window.__tlSeekGen !== gen) return;
-                  try {
-                    const nowCur = (typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : v.currentTime;
-                    if (Number.isFinite(nowCur) && Math.abs(nowCur - target) > 3.5 && v.readyState >= 1) {
-                      v.currentTime = target;
-                    }
-                  } catch (_) {}
-                }, 170);
               } else if (v.readyState >= 1) {
                 v.currentTime = target;
               }
@@ -5352,7 +5445,7 @@ class AdBlockEngine(
               }
               if (!window.__tlPipUserPaused &&
                   window.__tlUserPausedWatchKey !== location.href &&
-                  v.paused && !v.ended) {
+                  v.paused && !v.seeking && !v.ended) {
                 if (p && typeof p.playVideo === 'function') p.playVideo();
                 else {
                   const pr = v.play();
@@ -5382,21 +5475,13 @@ class AdBlockEngine(
           const pDur = (p && typeof p.getDuration === 'function') ? p.getDuration() : NaN;
           const dur = (Number.isFinite(pDur) && pDur > 0) ? pDur : (Number.isFinite(v.duration) ? v.duration : 0);
           let target = Math.max(0, $safeSec);
-          if (dur > 1) target = Math.min(dur - 0.3, target);
+          if (dur > 3) target = Math.min(dur - 1.5, target);
+          else if (dur > 1) target = Math.min(dur - 0.5, target);
           try {
+            window.__tlLastUserSeekAt = Date.now();
             window.__tlSeekGen = (window.__tlSeekGen || 0) + 1;
-            const gen = window.__tlSeekGen;
             if (p && typeof p.seekTo === 'function') {
               p.seekTo(target, true);
-              setTimeout(() => {
-                if (window.__tlSeekGen !== gen) return;
-                try {
-                  const nowCur = (typeof p.getCurrentTime === 'function') ? p.getCurrentTime() : v.currentTime;
-                  if (Number.isFinite(nowCur) && Math.abs(nowCur - target) > 3.5 && v.readyState >= 1) {
-                    v.currentTime = target;
-                  }
-                } catch (_) {}
-              }, 170);
             } else if (v.readyState >= 1) {
               v.currentTime = target;
             }
@@ -5405,7 +5490,7 @@ class AdBlockEngine(
             }
             if (!window.__tlPipUserPaused &&
                 window.__tlUserPausedWatchKey !== location.href &&
-                v.paused && !v.ended) {
+                v.paused && !v.seeking && !v.ended) {
               if (p && typeof p.playVideo === 'function') p.playVideo();
               else {
                 const pr = v.play();

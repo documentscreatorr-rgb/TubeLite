@@ -735,4 +735,83 @@ class ExampleRobolectricTest {
         assertFalse(lockButton.isVisible)
         assertFalse(lockShield.isVisible)
     }
+
+    @Test
+    fun `zoomable layout never hijacks bottom time slider drags in portrait or landscape and yields on scrubber touch lock`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        var currentScale = 1.65f
+        var seekStarts = 0
+        var panCalls = 0
+        var minimizeStarts = 0
+
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = true
+            landscapeGesturesEnabled = true
+            seekGestureEnabled = true
+            portraitMinimizeEnabled = true
+            currentScaleProvider = { currentScale }
+            fillScaleProvider = { 1.30f }
+            listener = object : ZoomableFrameLayout.Listener {
+                override fun onZoomSurfaceTouched() = Unit
+                override fun onPinchScale(scaleFactor: Float) = Unit
+                override fun onPanBy(deltaNormX: Float, deltaNormY: Float) { panCalls++ }
+                override fun onGestureEnd() = Unit
+                override fun onSeekGestureStart() { seekStarts++ }
+                override fun onPortraitMinimizeStart() { minimizeStarts++ }
+            }
+        }
+        container.addView(FrameLayout(activity), FrameLayout.LayoutParams(1200, 500))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1200, 500)
+
+        val t = SystemClock.uptimeMillis()
+        // Landscape bottom scrubber zone (y = 410 = 0.82 * h): must pass through even with zoom > fill
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, 300f, 410f, 0)))
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t, t + 40, MotionEvent.ACTION_MOVE, 650f, 412f, 0)))
+        container.onInterceptTouchEvent(MotionEvent.obtain(t, t + 80, MotionEvent.ACTION_UP, 650f, 412f, 0))
+        assertEquals(0, panCalls)
+        assertEquals(0, seekStarts)
+
+        // With childScrubberTouchActive = true from WebBridge, even mid-height horizontal drag passes through
+        currentScale = 1.0f
+        container.onInterceptTouchEvent(MotionEvent.obtain(t + 200, t + 200, MotionEvent.ACTION_DOWN, 300f, 260f, 0))
+        container.setChildScrubberTouchActive(true)
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t + 200, t + 240, MotionEvent.ACTION_MOVE, 650f, 262f, 0)))
+        assertEquals(0, seekStarts)
+
+        // Portrait expanded mode (1080x1920): bottom scrubber region (~80% of 16:9 height = 490px) passes through
+        container.landscapeGesturesEnabled = false
+        container.zoomEnabled = false
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1080, 1920)
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t + 400, t + 400, MotionEvent.ACTION_DOWN, 220f, 490f, 0)))
+        assertFalse(container.onInterceptTouchEvent(MotionEvent.obtain(t + 400, t + 450, MotionEvent.ACTION_MOVE, 620f, 495f, 0)))
+        assertEquals(0, seekStarts)
+        assertEquals(0, minimizeStarts)
+    }
+
+    @Test
+    fun `landscape gesture controller clamps swipe seek strictly below video EOF`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val inflater = LayoutInflater.from(activity)
+        val controller = LandscapeGestureController(
+            context = activity,
+            window = activity.window,
+            brightnessBinding = LayoutVerticalGestureMeterBinding.inflate(inflater),
+            volumeBinding = LayoutVerticalGestureMeterBinding.inflate(inflater),
+            seekPreviewPill = null
+        )
+
+        val sid = controller.beginSeekGesture(cachedSec = 95, cachedDurationSec = 100, anchorIsLive = true)
+        controller.updateSeekAnchor(sid, liveCurrentSec = 95, liveDurationSec = 100)
+        val target = controller.adjustSeekBy(totalDxNorm = 0.90f)!!
+        assertTrue("Expected swipe seek ($target) to stop strictly before duration 100s", target <= 98)
+        assertEquals(target, controller.finishSeekGesture(commit = true))
+    }
 }

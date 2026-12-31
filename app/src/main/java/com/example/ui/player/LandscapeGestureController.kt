@@ -186,10 +186,14 @@ class LandscapeGestureController(
             seekDurationSec in 1..120 -> maxOf(15f, seekDurationSec * 0.65f)
             seekDurationSec in 121..900 -> 90f
             seekDurationSec > 900 -> minOf(180f, seekDurationSec * 0.25f)
-            else -> 90f
+            else -> 30f
         }
         val rawDelta = (seekLastDxNorm * fullSweepSec).roundToInt()
-        val maxSec = if (seekDurationSec > 1) seekDurationSec - 1 else Int.MAX_VALUE
+        val maxSec = when {
+            seekDurationSec > 4 -> seekDurationSec - 2
+            seekDurationSec > 1 -> seekDurationSec - 1
+            else -> (seekAnchorSec + 15).coerceAtLeast(15)
+        }
         val target = (seekAnchorSec + rawDelta).coerceIn(0, maxSec)
         seekTargetSec = target
         return target

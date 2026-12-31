@@ -162,6 +162,9 @@ class WatchMiniPlayerController(
     private var lastProgressSaveAtMs = 0L
     private var lastNotifyPipAtMs = 0L
     private var ignoreProgressUntilMs = 0L
+    private var openedVideoAtMs = 0L
+    private var lastManualSeekAtMs = 0L
+    private var isNativeScrubbing = false
 
     private var morphAnimator: ValueAnimator? = null
     private var isDismissingMini = false
@@ -285,6 +288,10 @@ class WatchMiniPlayerController(
 
         cancelPendingSeekRetry()
         cancelMorphAnimator()
+        openedVideoAtMs = android.os.SystemClock.uptimeMillis()
+        lastManualSeekAtMs = 0L
+        isNativeScrubbing = false
+        ignoreProgressUntilMs = 0L
         isDismissingMini = false
         hasInjectedLoad = false
         watchWebView.alpha = 1f
@@ -820,11 +827,20 @@ class WatchMiniPlayerController(
         }
     }
 
+    private fun clampSafeSeekTarget(targetSec: Int): Int {
+        val safeMax = when {
+            durationSec > 4 -> durationSec - 2
+            durationSec > 1 -> durationSec - 1
+            else -> Int.MAX_VALUE
+        }
+        return targetSec.coerceIn(0, safeMax)
+    }
+
     fun seekBy(deltaSec: Int) {
         if (!isActive || !isWebViewAlive) return
-        val nextSec = (currentTimeSec + deltaSec).coerceAtLeast(0).let { target ->
-            if (durationSec > 0) target.coerceAtMost(durationSec) else target
-        }
+        lastManualSeekAtMs = android.os.SystemClock.uptimeMillis()
+        cancelPendingSeekRetry()
+        val nextSec = clampSafeSeekTarget(currentTimeSec + deltaSec)
         currentTimeSec = nextSec
         if (durationSec > 0) {
             val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
@@ -856,9 +872,9 @@ class WatchMiniPlayerController(
 
     fun seekToAbsolute(targetSec: Int) {
         if (!isActive || !isWebViewAlive) return
-        val clamped = targetSec.coerceAtLeast(0).let { t ->
-            if (durationSec > 1) t.coerceAtMost(durationSec - 1) else t
-        }
+        lastManualSeekAtMs = android.os.SystemClock.uptimeMillis()
+        cancelPendingSeekRetry()
+        val clamped = clampSafeSeekTarget(targetSec)
         currentTimeSec = clamped
         if (durationSec > 0) {
             val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
@@ -871,6 +887,9 @@ class WatchMiniPlayerController(
     }
 
     fun beginNativeScrub(callback: (Int, Int) -> Unit) {
+        lastManualSeekAtMs = android.os.SystemClock.uptimeMillis()
+        cancelPendingSeekRetry()
+        isNativeScrubbing = true
         if (!isActive || !isWebViewAlive) {
             callback(currentTimeSec, durationSec)
             return
@@ -887,9 +906,7 @@ class WatchMiniPlayerController(
 
     fun previewNativeScrub(targetSec: Int) {
         if (!isActive || !isWebViewAlive) return
-        val clamped = targetSec.coerceAtLeast(0).let { t ->
-            if (durationSec > 1) t.coerceAtMost(durationSec - 1) else t
-        }
+        val clamped = clampSafeSeekTarget(targetSec)
         currentTimeSec = clamped
         if (durationSec > 0) {
             val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
@@ -901,12 +918,13 @@ class WatchMiniPlayerController(
     }
 
     fun endNativeScrub(targetSec: Int?) {
+        isNativeScrubbing = false
         if (!isActive || !isWebViewAlive) return
-        val clamped = targetSec?.coerceAtLeast(0)?.let { t ->
-            if (durationSec > 1) t.coerceAtMost(durationSec - 1) else t
-        }
+        val clamped = targetSec?.let { clampSafeSeekTarget(it) }
         if (clamped != null) {
-            ignoreProgressUntilMs = android.os.SystemClock.uptimeMillis() + 500L
+            lastManualSeekAtMs = android.os.SystemClock.uptimeMillis()
+            cancelPendingSeekRetry()
+            ignoreProgressUntilMs = lastManualSeekAtMs + 500L
             currentTimeSec = clamped
             if (durationSec > 0) {
                 val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
@@ -1904,11 +1922,13 @@ class WatchMiniPlayerController(
     private fun applySeekWithRetry(url: String, targetSec: Int, attemptsLeft: Int, delayMs: Long) {
         cancelPendingSeekRetry()
         if (!isWebViewAlive || !isActive || activity.isFinishing || activity.isDestroyed || attemptsLeft <= 0) return
+        if (lastManualSeekAtMs >= openedVideoAtMs && lastManualSeekAtMs > 0L) return
         val targetId = YoutubeUrlHelper.extractVideoId(url) ?: return
         if (targetId != activeVideoId) return
 
         val runnable = Runnable {
             if (!isWebViewAlive || !isActive || activity.isFinishing || activity.isDestroyed) return@Runnable
+            if (lastManualSeekAtMs >= openedVideoAtMs && lastManualSeekAtMs > 0L) return@Runnable
             if (targetId != activeVideoId) return@Runnable
             safeEvalJs(adBlockEngine.buildSeekToScript(targetSec)) { res ->
                 if (res != "true") {
@@ -2013,7 +2033,7 @@ class WatchMiniPlayerController(
     }
 
     override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
-        if (!isActive) return
+        if (!isActive || isNativeScrubbing) return
         if (android.os.SystemClock.uptimeMillis() < ignoreProgressUntilMs) return
         currentTimeSec = positionSec.coerceAtLeast(0)
         if (currentTimeSec > 0 && !hasVideoFrameReady) {
@@ -2072,6 +2092,14 @@ class WatchMiniPlayerController(
     override fun onSimulatedFullscreenChanged(isFullscreen: Boolean) {
         if (!isActive) return
         host.onWatchSimulatedFullscreenChanged(isFullscreen)
+    }
+
+    override fun onScrubberTouchActiveChanged(active: Boolean) {
+        binding.watchZoomContainer.setChildScrubberTouchActive(active)
+        if (active) {
+            lastManualSeekAtMs = android.os.SystemClock.uptimeMillis()
+            cancelPendingSeekRetry()
+        }
     }
 
     companion object {

@@ -2398,6 +2398,13 @@ class MainActivity :
         }
     }
 
+    override fun onScrubberTouchActiveChanged(active: Boolean) {
+        binding.fullscreenContainer.setChildScrubberTouchActive(active)
+        if (isWatchActive()) {
+            watchMiniPlayerController.onScrubberTouchActiveChanged(active)
+        }
+    }
+
     override fun onAdSkipped() {
         adBlockEngine.recordSkippedAd()
     }
