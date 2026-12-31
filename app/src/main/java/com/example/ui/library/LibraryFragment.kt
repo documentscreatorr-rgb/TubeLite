@@ -93,8 +93,21 @@ class LibraryFragment : Fragment() {
     }
 
     private fun handleVideoItemClick(item: VideoEntity) {
-        if (viewModel.activeTab.value == LibraryTab.DOWNLOADS && item.hasPlayableOfflineFile()) {
-            startActivity(OfflinePlayerActivity.createIntent(requireContext(), item.videoId))
+        if (viewModel.activeTab.value == LibraryTab.DOWNLOADS) {
+            when {
+                item.hasPlayableOfflineFile() -> {
+                    startActivity(OfflinePlayerActivity.createIntent(requireContext(), item.videoId))
+                }
+                item.isActivelyDownloading() -> {
+                    // Tap-to-pause remains disabled; tapping an active download opens the video.
+                    host?.onOpenVideoFromLibrary(item.url)
+                }
+                else -> {
+                    val app = requireActivity().application as TubeLiteApp
+                    app.downloadManager.resumeOrRetryDownload(item)
+                    Snackbar.make(binding.root, R.string.msg_download_resumed, Snackbar.LENGTH_SHORT).show()
+                }
+            }
         } else {
             host?.onOpenVideoFromLibrary(item.url)
         }

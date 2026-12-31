@@ -953,9 +953,10 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `tapping an active download in Library Downloads opens video via host instead of pausing`() {
+    fun `tapping Downloads items opens active video, resumes paused or failed downloads, and plays completed offline files`() {
         val mainController = Robolectric.buildActivity(MainActivity::class.java).setup()
         val mainActivity = mainController.get()
+        val app = mainActivity.application as TubeLiteApp
         val openedUrls = mutableListOf<String>()
 
         val libraryFragment = com.example.ui.library.LibraryFragment()
@@ -977,6 +978,12 @@ class ExampleRobolectricTest {
         })
 
         libraryFragment.selectTab(com.example.data.repository.LibraryTab.DOWNLOADS)
+        val clickMethod = com.example.ui.library.LibraryFragment::class.java.getDeclaredMethod(
+            "handleVideoItemClick",
+            com.example.data.local.VideoEntity::class.java
+        ).apply { isAccessible = true }
+
+        // 1. Active download -> opens video (tap-to-pause remains disabled)
         val activeItem = com.example.data.local.VideoEntity(
             videoId = "vid_active_1",
             url = "https://m.youtube.com/watch?v=vid_active_1",
@@ -988,14 +995,58 @@ class ExampleRobolectricTest {
             downloadStatus = com.example.data.local.VideoEntity.DOWNLOAD_STATUS_DOWNLOADING,
             downloadProgress = 42
         )
-
-        val clickMethod = com.example.ui.library.LibraryFragment::class.java.getDeclaredMethod(
-            "handleVideoItemClick",
-            com.example.data.local.VideoEntity::class.java
-        ).apply { isAccessible = true }
         clickMethod.invoke(libraryFragment, activeItem)
-
         assertEquals(listOf("https://m.youtube.com/watch?v=vid_active_1"), openedUrls)
+
+        // 2. Paused download -> resumes download instead of opening online player
+        val pausedItem = activeItem.copy(
+            videoId = "vid_paused_1",
+            url = "https://m.youtube.com/watch?v=vid_paused_1",
+            downloadStatus = com.example.data.local.VideoEntity.DOWNLOAD_STATUS_PAUSED,
+            downloadProgress = 35
+        )
+        clickMethod.invoke(libraryFragment, pausedItem)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("https://m.youtube.com/watch?v=vid_active_1"), openedUrls)
+        val startedServiceAfterPaused = Shadows.shadowOf(mainActivity).nextStartedService
+        assertEquals(
+            com.example.download.VideoDownloadService::class.java.name,
+            startedServiceAfterPaused?.component?.className
+        )
+
+        // 3. Failed download -> retries download instead of opening online player
+        val failedItem = activeItem.copy(
+            videoId = "vid_failed_1",
+            url = "https://m.youtube.com/watch?v=vid_failed_1",
+            downloadStatus = com.example.data.local.VideoEntity.DOWNLOAD_STATUS_FAILED,
+            downloadError = "HTTP 403"
+        )
+        clickMethod.invoke(libraryFragment, failedItem)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("https://m.youtube.com/watch?v=vid_active_1"), openedUrls)
+        val startedServiceAfterFailed = Shadows.shadowOf(mainActivity).nextStartedService
+        assertEquals(
+            com.example.download.VideoDownloadService::class.java.name,
+            startedServiceAfterFailed?.component?.className
+        )
+
+        // 4. Completed offline file -> launches OfflinePlayerActivity
+        val offlineFile = java.io.File(app.downloadManager.offlineVideosDir, "video_vid_done_1.mp4")
+        offlineFile.writeBytes(ByteArray(2048) { 0x11 })
+        val completedItem = activeItem.copy(
+            videoId = "vid_done_1",
+            url = "https://m.youtube.com/watch?v=vid_done_1",
+            downloadStatus = com.example.data.local.VideoEntity.DOWNLOAD_STATUS_COMPLETED,
+            downloadProgress = 100,
+            localFilePath = offlineFile.absolutePath
+        )
+        clickMethod.invoke(libraryFragment, completedItem)
+        val startedOfflineIntent = Shadows.shadowOf(mainActivity).nextStartedActivity
+        assertEquals(
+            com.example.ui.player.OfflinePlayerActivity::class.java.name,
+            startedOfflineIntent?.component?.className
+        )
+        offlineFile.delete()
         mainController.pause().stop().destroy()
     }
 }

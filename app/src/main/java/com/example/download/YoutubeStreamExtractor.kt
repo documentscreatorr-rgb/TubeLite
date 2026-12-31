@@ -9,6 +9,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.URI
+import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -70,7 +72,8 @@ data class ExtractedStreamResult(
     val durationSec: Int,
     val userAgent: String,
     val plan: DownloadPlan,
-    val parsedStreams: ParsedPlayerStreams
+    val parsedStreams: ParsedPlayerStreams,
+    val extraHeaders: Map<String, String> = emptyMap()
 )
 
 data class QualityEstimate(
@@ -84,6 +87,21 @@ data class HlsMediaSelection(
     val audioPlaylistUrl: String?
 )
 
+data class CapturedWebViewStream(
+    val videoId: String,
+    val itag: Int,
+    val cleanUrl: String,
+    val mimeType: String,
+    val contentLength: Long,
+    val height: Int,
+    val isVideo: Boolean,
+    val isAudio: Boolean,
+    val isMuxed: Boolean,
+    val userAgent: String,
+    val origin: String?,
+    val capturedAtMs: Long
+)
+
 class YoutubeStreamExtractor(
     private val client: OkHttpClient = defaultHttpClient()
 ) {
@@ -94,6 +112,9 @@ class YoutubeStreamExtractor(
         val clientId: String,
         val clientVersion: String,
         val userAgent: String,
+        val usesAndroidVrVisitorData: Boolean = false,
+        val sendOriginHeader: Boolean = false,
+        val originUrl: String = "https://www.youtube.com",
         val buildPayload: (videoId: String, visitorData: String?) -> JSONObject
     )
 
@@ -105,34 +126,55 @@ class YoutubeStreamExtractor(
     private data class CachedParsedProfile(
         val profileLabel: String,
         val userAgent: String,
+        val extraHeaders: Map<String, String>,
         val parsed: ParsedPlayerStreams,
         val fetchedAtMs: Long
     )
 
     @Volatile
-    private var cachedVisitorData: CachedVisitorData? = null
+    private var cachedVrVisitorData: CachedVisitorData? = null
     private val streamCache = ConcurrentHashMap<String, CachedParsedProfile>()
 
     /**
      * Extracts candidate playable/downloadable stream plans in priority order across InnerTube
-     * clients and watch HTML fallback. Returning multiple verified-or-plausible plans allows
-     * [VideoDownloadManager] to seamlessly fail over if a CDN edge returns HTTP 403 mid-start.
+     * clients, captured live WebView Chromium streams, and watch HTML fallback.
+     * Returning verified plans first followed by plausible backup plans ensures seamless failover
+     * if any CDN edge returns HTTP 403 or stalls on startup.
      */
     fun extractCandidatePlans(
         videoId: String,
         requestedQuality: String
     ): List<ExtractedStreamResult> {
         val targetHeight = parseTargetHeight(requestedQuality)
-        val candidates = ArrayList<ExtractedStreamResult>()
+        val verified = ArrayList<ExtractedStreamResult>()
+        val fallback = ArrayList<ExtractedStreamResult>()
         val seenKeys = HashSet<String>()
         var lastError: String? = null
 
-        // Check short-lived cache first (e.g., populated seconds earlier by quality picker)
+        fun considerCandidate(candidate: ExtractedStreamResult) {
+            val key = planKey(candidate.plan)
+            if (!seenKeys.add(key)) return
+            val accessible = probeMediaStreamAccessible(
+                plan = candidate.plan,
+                userAgent = candidate.userAgent,
+                extraHeaders = candidate.extraHeaders
+            )
+            if (accessible) {
+                verified.add(candidate)
+            } else {
+                fallback.add(candidate)
+                if (lastError.isNullOrBlank()) {
+                    lastError = "CDN rejected candidate stream"
+                }
+            }
+        }
+
+        // 1. Try recently cached profile (e.g. from DownloadQualityBottomSheet) only if verified
         val cached = streamCache[videoId]
         if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs <= STREAM_CACHE_TTL_MS) {
-            val plan = selectBestPlan(cached.parsed, targetHeight, requestedQuality)
-            if (plan != null && seenKeys.add(planKey(plan))) {
-                candidates.add(
+            val cachedPlans = selectCandidatePlans(cached.parsed, targetHeight, requestedQuality)
+            for (plan in cachedPlans) {
+                considerCandidate(
                     ExtractedStreamResult(
                         videoId = videoId,
                         title = cached.parsed.title,
@@ -140,17 +182,31 @@ class YoutubeStreamExtractor(
                         durationSec = cached.parsed.durationSec,
                         userAgent = cached.userAgent,
                         plan = plan,
-                        parsedStreams = cached.parsed
+                        parsedStreams = cached.parsed,
+                        extraHeaders = cached.extraHeaders
                     )
                 )
+                if (verified.isNotEmpty()) break
             }
         }
 
-        val visitorData = resolveVisitorData()
-        val cookies = safeReadYoutubeCookies()
+        // If cached primary stream already verified cleanly at target quality, still add WebView backup
+        // so failover never waits on extra roundtrips unless needed.
+        if (verified.isNotEmpty()) {
+            selectCapturedWebViewResults(videoId, targetHeight, requestedQuality).forEach { res ->
+                val key = planKey(res.plan)
+                if (seenKeys.add(key)) {
+                    verified.add(res)
+                }
+            }
+            return verified + fallback.take(MAX_FALLBACK_PLANS)
+        }
 
+        // 2. Query InnerTube clients cleanly (NO web browser Cookie poisoning on native clients!)
+        val vrVisitorData = resolveAndroidVrVisitorData()
         for (profile in CLIENT_PROFILES) {
-            val responseJson = fetchPlayerJsonWithRetry(profile, videoId, visitorData, cookies) ?: continue
+            val visitorForProfile = if (profile.usesAndroidVrVisitorData) vrVisitorData else null
+            val responseJson = fetchPlayerJsonWithRetry(profile, videoId, visitorForProfile) ?: continue
             val playability = responseJson.optJSONObject("playabilityStatus")
             val status = playability?.optString("status").orEmpty()
             if (status != "OK") {
@@ -160,72 +216,54 @@ class YoutubeStreamExtractor(
             }
 
             val parsed = parsePlayerResponseJson(videoId, responseJson)
-            val directPlan = selectBestPlan(parsed, targetHeight, requestedQuality)
-            if (directPlan != null && seenKeys.add(planKey(directPlan))) {
-                if (directPlan !is DownloadPlan.HlsStream) {
-                    if (probeMediaStreamAccessible(directPlan, profile.userAgent)) {
-                        candidates.add(
-                            ExtractedStreamResult(
-                                videoId = videoId,
-                                title = parsed.title,
-                                channelName = parsed.channelName,
-                                durationSec = parsed.durationSec,
-                                userAgent = profile.userAgent,
-                                plan = directPlan,
-                                parsedStreams = parsed
-                            )
-                        )
-                    } else {
-                        lastError = "CDN rejected stream for ${profile.label}"
-                    }
-                } else {
-                    candidates.add(
-                        ExtractedStreamResult(
-                            videoId = videoId,
-                            title = parsed.title,
-                            channelName = parsed.channelName,
-                            durationSec = parsed.durationSec,
-                            userAgent = profile.userAgent,
-                            plan = directPlan,
-                            parsedStreams = parsed
-                        )
-                    )
-                }
+            val profileHeaders = if (profile.sendOriginHeader) {
+                mapOf("Origin" to profile.originUrl, "Referer" to "${profile.originUrl}/")
+            } else {
+                emptyMap()
             }
-
-            // Always include HLS variant from this client as a backup plan if not already primary
-            val hlsUrl = parsed.hlsManifestUrl
-            if (!hlsUrl.isNullOrBlank()) {
-                val hlsPlan = DownloadPlan.HlsStream(
-                    masterManifestUrl = hlsUrl,
-                    targetHeight = targetHeight,
-                    qualityLabel = requestedQuality
+            val profilePlans = selectCandidatePlans(parsed, targetHeight, requestedQuality)
+            for (plan in profilePlans) {
+                considerCandidate(
+                    ExtractedStreamResult(
+                        videoId = videoId,
+                        title = parsed.title,
+                        channelName = parsed.channelName,
+                        durationSec = parsed.durationSec,
+                        userAgent = profile.userAgent,
+                        plan = plan,
+                        parsedStreams = parsed,
+                        extraHeaders = profileHeaders
+                    )
                 )
-                if (seenKeys.add(planKey(hlsPlan)) && probeHlsAccessible(hlsUrl, profile.userAgent)) {
-                    candidates.add(
-                        ExtractedStreamResult(
-                            videoId = videoId,
-                            title = parsed.title,
-                            channelName = parsed.channelName,
-                            durationSec = parsed.durationSec,
-                            userAgent = profile.userAgent,
-                            plan = hlsPlan,
-                            parsedStreams = parsed
-                        )
-                    )
-                }
+                // Keep probing if AdaptiveSplit wasn't accepted, so Muxed / HLS still get checked;
+                // stop probing extra formats within same profile once 2 verified plans exist.
+                if (verified.size >= 2) break
+            }
+            if (verified.size >= 3) break
+        }
+
+        // 3. Include live Chromium-captured googlevideo.com streams from active playback (already
+        // includes solved n-param, signature, and Web PO-Token if any).
+        for (capturedResult in selectCapturedWebViewResults(videoId, targetHeight, requestedQuality)) {
+            considerCandidate(capturedResult)
+        }
+
+        // 4. Watch HTML fallback (cookies allowed here since it's mobile web HTML)
+        if (verified.isEmpty()) {
+            val cookies = safeReadYoutubeCookies()
+            val htmlResult = runCatching {
+                fetchFromWatchHtml(videoId, requestedQuality, targetHeight, cookies)
+            }.getOrNull()
+            if (htmlResult != null) {
+                considerCandidate(htmlResult)
             }
         }
 
-        val htmlFallback = runCatching { fetchFromWatchHtml(videoId, requestedQuality, targetHeight, cookies) }.getOrNull()
-        if (htmlFallback != null && seenKeys.add(planKey(htmlFallback.plan))) {
-            candidates.add(htmlFallback)
-        }
-
-        if (candidates.isEmpty()) {
+        val combined = verified + fallback.take(MAX_FALLBACK_PLANS)
+        if (combined.isEmpty()) {
             throw IOException(lastError ?: "Could not extract a downloadable stream for this video")
         }
-        return candidates
+        return combined
     }
 
     fun extractStreamPlan(
@@ -237,10 +275,10 @@ class YoutubeStreamExtractor(
 
     fun probeQualityEstimates(videoId: String): Map<String, QualityEstimate> {
         val qualities = listOf("1080p", "720p", "360p", "144p")
-        val visitorData = resolveVisitorData()
-        val cookies = safeReadYoutubeCookies()
+        val vrVisitorData = resolveAndroidVrVisitorData()
         for (profile in CLIENT_PROFILES) {
-            val json = fetchPlayerJsonWithRetry(profile, videoId, visitorData, cookies) ?: continue
+            val visitorForProfile = if (profile.usesAndroidVrVisitorData) vrVisitorData else null
+            val json = fetchPlayerJsonWithRetry(profile, videoId, visitorForProfile) ?: continue
             val status = json.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
             if (status != "OK") continue
             val parsed = parsePlayerResponseJson(videoId, json)
@@ -265,9 +303,15 @@ class YoutubeStreamExtractor(
                 )
             }
             if (result.values.any { it.available }) {
+                val profileHeaders = if (profile.sendOriginHeader) {
+                    mapOf("Origin" to profile.originUrl, "Referer" to "${profile.originUrl}/")
+                } else {
+                    emptyMap()
+                }
                 streamCache[videoId] = CachedParsedProfile(
                     profileLabel = profile.label,
                     userAgent = profile.userAgent,
+                    extraHeaders = profileHeaders,
                     parsed = parsed,
                     fetchedAtMs = System.currentTimeMillis()
                 )
@@ -278,8 +322,8 @@ class YoutubeStreamExtractor(
     }
 
     private fun planKey(plan: DownloadPlan): String = when (plan) {
-        is DownloadPlan.MuxedStream -> "mux:${plan.url.substringBefore("&expire=")}"
-        is DownloadPlan.AdaptiveSplit -> "adap:${plan.videoUrl.substringBefore("&expire=")}"
+        is DownloadPlan.MuxedStream -> "mux:${plan.url.substringBefore("&expire=")}:${plan.url.substringAfter("itag=", "").substringBefore('&')}"
+        is DownloadPlan.AdaptiveSplit -> "adap:${plan.videoUrl.substringBefore("&expire=")}:${plan.videoUrl.substringAfter("itag=", "").substringBefore('&')}"
         is DownloadPlan.HlsStream -> "hls:${plan.masterManifestUrl.substringBefore("&expire=")}"
     }
 
@@ -302,28 +346,28 @@ class YoutubeStreamExtractor(
         }.getOrNull()
     }
 
-    private fun resolveVisitorData(): String? {
-        val current = cachedVisitorData
+    private fun resolveAndroidVrVisitorData(): String? {
+        val current = cachedVrVisitorData
         if (current != null && System.currentTimeMillis() - current.fetchedAtMs < VISITOR_TTL_MS) {
             return current.value
         }
         val fetched = runCatching { fetchVisitorDataFromEndpoint() }.getOrNull()
-            ?: runCatching { fetchVisitorDataFromWatchPage() }.getOrNull()
         if (!fetched.isNullOrBlank()) {
-            cachedVisitorData = CachedVisitorData(fetched, System.currentTimeMillis())
+            cachedVrVisitorData = CachedVisitorData(fetched, System.currentTimeMillis())
         }
         return fetched ?: current?.value
     }
 
     private fun fetchVisitorDataFromEndpoint(): String? {
+        val vrProfile = CLIENT_PROFILES.first()
         val payload = JSONObject().apply {
             put(
                 "context",
                 JSONObject().put(
                     "client",
                     JSONObject()
-                        .put("clientName", "ANDROID_VR")
-                        .put("clientVersion", "1.60.19")
+                        .put("clientName", vrProfile.clientName)
+                        .put("clientVersion", vrProfile.clientVersion)
                         .put("hl", "en")
                         .put("gl", "US")
                 )
@@ -332,7 +376,7 @@ class YoutubeStreamExtractor(
         val req = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-            .header("User-Agent", CLIENT_PROFILES.first().userAgent)
+            .header("User-Agent", vrProfile.userAgent)
             .header("Content-Type", "application/json")
             .build()
         client.newCall(req).execute().use { resp ->
@@ -343,31 +387,16 @@ class YoutubeStreamExtractor(
         }
     }
 
-    private fun fetchVisitorDataFromWatchPage(): String? {
-        val req = Request.Builder()
-            .url("https://m.youtube.com/")
-            .header("User-Agent", MOBILE_BROWSER_UA)
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .build()
-        val html = client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            resp.body?.string().orEmpty()
-        }
-        val match = Regex(""""visitorData"\s*:\s*"([^"]+)"""").find(html)
-        return match?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
-    }
-
     private fun fetchPlayerJsonWithRetry(
         profile: ClientProfile,
         videoId: String,
-        visitorData: String?,
-        cookies: String?
+        visitorData: String?
     ): JSONObject? {
         repeat(2) { attempt ->
-            val res = runCatching { fetchPlayerJson(profile, videoId, visitorData, cookies) }
+            val res = runCatching { fetchPlayerJson(profile, videoId, visitorData) }
             if (res.isSuccess) return res.getOrNull()
             if (attempt == 0) {
-                runCatching { Thread.sleep(250L) }
+                runCatching { Thread.sleep(200L) }
             }
         }
         return null
@@ -376,8 +405,7 @@ class YoutubeStreamExtractor(
     private fun fetchPlayerJson(
         profile: ClientProfile,
         videoId: String,
-        visitorData: String?,
-        cookies: String?
+        visitorData: String?
     ): JSONObject {
         val bodyStr = profile.buildPayload(videoId, visitorData).toString()
         val reqBuilder = Request.Builder()
@@ -385,14 +413,14 @@ class YoutubeStreamExtractor(
             .post(bodyStr.toRequestBody(JSON_MEDIA_TYPE))
             .header("User-Agent", profile.userAgent)
             .header("Content-Type", "application/json")
-            .header("Origin", "https://www.youtube.com")
             .header("X-YouTube-Client-Name", profile.clientId)
             .header("X-YouTube-Client-Version", profile.clientVersion)
+        if (profile.sendOriginHeader) {
+            reqBuilder.header("Origin", profile.originUrl)
+            reqBuilder.header("Referer", "${profile.originUrl}/")
+        }
         if (!visitorData.isNullOrBlank()) {
             reqBuilder.header("X-Goog-Visitor-Id", visitorData)
-        }
-        if (!cookies.isNullOrBlank()) {
-            reqBuilder.header("Cookie", cookies)
         }
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("InnerTube HTTP ${resp.code}")
@@ -428,14 +456,7 @@ class YoutubeStreamExtractor(
         val json = JSONObject(jsonSlice)
         if (json.optJSONObject("playabilityStatus")?.optString("status") != "OK") return null
         val parsed = parsePlayerResponseJson(videoId, json)
-        val plan = selectBestPlan(parsed, targetHeight, requestedQuality)
-            ?: parsed.hlsManifestUrl?.let { DownloadPlan.HlsStream(it, targetHeight, requestedQuality) }
-            ?: return null
-        if (plan is DownloadPlan.HlsStream) {
-            if (!probeHlsAccessible(plan.masterManifestUrl, MOBILE_BROWSER_UA)) return null
-        } else if (!probeMediaStreamAccessible(plan, MOBILE_BROWSER_UA)) {
-            return null
-        }
+        val plan = selectCandidatePlans(parsed, targetHeight, requestedQuality).firstOrNull() ?: return null
         return ExtractedStreamResult(
             videoId = videoId,
             title = parsed.title,
@@ -443,7 +464,8 @@ class YoutubeStreamExtractor(
             durationSec = parsed.durationSec,
             userAgent = MOBILE_BROWSER_UA,
             plan = plan,
-            parsedStreams = parsed
+            parsedStreams = parsed,
+            extraHeaders = mapOf("Origin" to "https://m.youtube.com", "Referer" to "https://m.youtube.com/")
         )
     }
 
@@ -478,50 +500,32 @@ class YoutubeStreamExtractor(
         return null
     }
 
-    private fun probeMediaStreamAccessible(plan: DownloadPlan, userAgent: String): Boolean {
+    private fun probeMediaStreamAccessible(
+        plan: DownloadPlan,
+        userAgent: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): Boolean {
         return when (plan) {
-            is DownloadPlan.MuxedStream -> probeRangeUrl(plan.url, userAgent)
+            is DownloadPlan.MuxedStream -> probeGetUrl(plan.url, userAgent, extraHeaders)
             is DownloadPlan.AdaptiveSplit ->
-                probeRangeUrl(plan.videoUrl, userAgent) && probeRangeUrl(plan.audioUrl, userAgent)
-            is DownloadPlan.HlsStream -> probeHlsAccessible(plan.masterManifestUrl, userAgent)
+                probeGetUrl(plan.audioUrl, userAgent, extraHeaders) &&
+                    probeGetUrl(plan.videoUrl, userAgent, extraHeaders)
+            is DownloadPlan.HlsStream -> probeGetUrl(plan.masterManifestUrl, userAgent, extraHeaders)
         }
     }
 
-    private fun probeRangeUrl(url: String, userAgent: String): Boolean {
-        // Test with bytes=0-1023 (or open GET fallback closing immediately) because some edge CDNs
-        // reject micro 2-byte Range headers while welcoming standard streaming GETs.
-        val rangeReq = Request.Builder()
+    private fun probeGetUrl(
+        url: String,
+        userAgent: String,
+        extraHeaders: Map<String, String>
+    ): Boolean {
+        val builder = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
-            .header("Range", "bytes=0-1023")
-            .build()
-        val rangeOk = runCatching {
-            client.newCall(rangeReq).execute().use { resp ->
-                resp.code in 200..299
-            }
-        }.getOrDefault(false)
-        if (rangeOk) return true
-
-        val getReq = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .build()
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
         return runCatching {
-            client.newCall(getReq).execute().use { resp ->
+            client.newCall(builder.build()).execute().use { resp ->
                 resp.code in 200..299
-            }
-        }.getOrDefault(false)
-    }
-
-    private fun probeHlsAccessible(url: String, userAgent: String): Boolean {
-        // HLS manifests must NEVER be requested with a Range header.
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .build()
-        return runCatching {
-            client.newCall(req).execute().use { resp ->
-                resp.isSuccessful
             }
         }.getOrDefault(false)
     }
@@ -532,6 +536,238 @@ class YoutubeStreamExtractor(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         private const val STREAM_CACHE_TTL_MS = 120_000L
         private const val VISITOR_TTL_MS = 1_800_000L
+        private const val WEBVIEW_STREAM_TTL_MS = 7_200_000L
+        private const val MAX_FALLBACK_PLANS = 4
+        private val TRANSIENT_PLAYBACK_PARAMS = setOf(
+            "range", "rn", "rbuf", "ump", "srfvp", "alr", "cpn", "cver", "ptk", "pltype", "r"
+        )
+        private val MUXED_ITAGS = setOf(18, 22, 37, 38, 43, 59, 78)
+
+        private data class VideoMetaSnapshot(
+            val title: String,
+            val channelName: String,
+            val durationSec: Int
+        )
+
+        private val capturedStreamsByVideo = ConcurrentHashMap<String, ConcurrentHashMap<Int, CapturedWebViewStream>>()
+        private val capturedMetaByVideo = ConcurrentHashMap<String, VideoMetaSnapshot>()
+
+        fun recordWebViewVideoMeta(
+            videoId: String?,
+            title: String,
+            channelName: String,
+            durationSec: Int
+        ) {
+            if (videoId.isNullOrBlank()) return
+            val prev = capturedMetaByVideo[videoId]
+            capturedMetaByVideo[videoId] = VideoMetaSnapshot(
+                title = title.ifBlank { prev?.title.orEmpty() },
+                channelName = channelName.ifBlank { prev?.channelName.orEmpty() },
+                durationSec = if (durationSec > 0) durationSec else (prev?.durationSec ?: 0)
+            )
+        }
+
+        fun recordWebViewInterceptedStream(
+            activeVideoId: String?,
+            rawUrl: String,
+            userAgent: String,
+            refererHeader: String? = null,
+            originHeader: String? = null
+        ) {
+            if (!rawUrl.contains("googlevideo.com/videoplayback")) return
+            val resolvedVideoId = extractVideoIdFromUrlOrReferer(rawUrl, refererHeader)
+                ?: activeVideoId?.takeIf { it.isNotBlank() }
+                ?: return
+            val parsed = parseCapturedWebViewUrl(resolvedVideoId, rawUrl, userAgent, originHeader) ?: return
+            if (capturedStreamsByVideo.size > 16 && !capturedStreamsByVideo.containsKey(resolvedVideoId)) {
+                val oldestKey = capturedStreamsByVideo.keys.firstOrNull()
+                if (oldestKey != null) capturedStreamsByVideo.remove(oldestKey)
+            }
+            val map = capturedStreamsByVideo.getOrPut(resolvedVideoId) { ConcurrentHashMap() }
+            map[parsed.itag] = parsed
+        }
+
+        fun parseCapturedWebViewUrl(
+            videoId: String,
+            rawUrl: String,
+            userAgent: String,
+            originHeader: String? = null
+        ): CapturedWebViewStream? {
+            val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return null
+            val rawQuery = uri.rawQuery ?: return null
+            val pairs = rawQuery.split('&').mapNotNull { part ->
+                val eq = part.indexOf('=')
+                if (eq <= 0) return@mapNotNull null
+                part.substring(0, eq) to part.substring(eq + 1)
+            }
+            if (pairs.isEmpty()) return null
+
+            val paramsMap = linkedMapOf<String, String>()
+            for ((k, v) in pairs) {
+                paramsMap[k] = v
+            }
+            // Live/OTF numbered fragments (sq=) cannot be downloaded as a standalone file
+            if (paramsMap.containsKey("sq")) return null
+            val source = paramsMap["source"]?.let { safeDecode(it) }.orEmpty()
+            if (source.equals("yt_otf", ignoreCase = true)) return null
+
+            val itag = paramsMap["itag"]?.toIntOrNull() ?: return null
+            val mime = paramsMap["mime"]?.let { safeDecode(it) }?.lowercase().orEmpty()
+            if (!mime.startsWith("video/") && !mime.startsWith("audio/")) return null
+
+            val clen = paramsMap["clen"]?.toLongOrNull() ?: 0L
+            if (clen <= 0L) return null
+
+            val sparams = paramsMap["sparams"]?.let { safeDecode(it) }
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet()
+
+            val cleanedQuery = pairs.filter { (key, _) ->
+                key in sparams || key !in TRANSIENT_PLAYBACK_PARAMS
+            }.joinToString("&") { (k, v) -> "$k=$v" }
+
+            val cleanUrl = buildString {
+                append(uri.scheme ?: "https")
+                append("://")
+                append(uri.rawAuthority ?: return null)
+                append(uri.rawPath ?: "/videoplayback")
+                if (cleanedQuery.isNotBlank()) {
+                    append('?')
+                    append(cleanedQuery)
+                }
+            }
+
+            val isMuxed = itag in MUXED_ITAGS
+            val isVideo = mime.startsWith("video/")
+            val isAudio = mime.startsWith("audio/") || isMuxed
+            val height = inferHeightFromItag(itag)
+
+            return CapturedWebViewStream(
+                videoId = videoId,
+                itag = itag,
+                cleanUrl = cleanUrl,
+                mimeType = mime,
+                contentLength = clen,
+                height = height,
+                isVideo = isVideo,
+                isAudio = isAudio,
+                isMuxed = isMuxed,
+                userAgent = userAgent,
+                origin = originHeader?.takeIf { it.startsWith("http") } ?: "https://m.youtube.com",
+                capturedAtMs = System.currentTimeMillis()
+            )
+        }
+
+        private fun selectCapturedWebViewResults(
+            videoId: String,
+            targetHeight: Int,
+            requestedQuality: String
+        ): List<ExtractedStreamResult> {
+            val map = capturedStreamsByVideo[videoId] ?: return emptyList()
+            val now = System.currentTimeMillis()
+            val fresh = map.values.filter { now - it.capturedAtMs <= WEBVIEW_STREAM_TTL_MS }
+            if (fresh.isEmpty()) return emptyList()
+
+            val muxed = fresh.filter { it.isMuxed }.map {
+                StreamFormatCandidate(
+                    itag = it.itag,
+                    url = it.cleanUrl,
+                    mimeType = it.mimeType,
+                    width = 0,
+                    height = it.height,
+                    bitrate = 0L,
+                    contentLength = it.contentLength,
+                    hasAudio = true,
+                    hasVideo = true,
+                    audioChannels = 2
+                )
+            }
+            val adapVideo = fresh.filter { !it.isMuxed && it.isVideo }.map {
+                StreamFormatCandidate(
+                    itag = it.itag,
+                    url = it.cleanUrl,
+                    mimeType = it.mimeType,
+                    width = 0,
+                    height = it.height,
+                    bitrate = 0L,
+                    contentLength = it.contentLength,
+                    hasAudio = false,
+                    hasVideo = true,
+                    audioChannels = 0
+                )
+            }
+            val adapAudio = fresh.filter { !it.isMuxed && it.isAudio }.map {
+                StreamFormatCandidate(
+                    itag = it.itag,
+                    url = it.cleanUrl,
+                    mimeType = it.mimeType,
+                    width = 0,
+                    height = 0,
+                    bitrate = if (it.itag == 140 || it.itag == 251) 128_000L else 64_000L,
+                    contentLength = it.contentLength,
+                    hasAudio = true,
+                    hasVideo = false,
+                    audioChannels = 2
+                )
+            }
+
+            val meta = capturedMetaByVideo[videoId]
+            val parsed = ParsedPlayerStreams(
+                videoId = videoId,
+                title = meta?.title.orEmpty(),
+                channelName = meta?.channelName.orEmpty(),
+                durationSec = meta?.durationSec ?: 0,
+                muxedFormats = muxed,
+                adaptiveVideoFormats = adapVideo,
+                adaptiveAudioFormats = adapAudio,
+                hlsManifestUrl = null
+            )
+
+            val newestEntry = fresh.maxByOrNull { it.capturedAtMs } ?: return emptyList()
+            val headers = newestEntry.origin?.let {
+                mapOf("Origin" to it, "Referer" to "$it/")
+            } ?: emptyMap()
+
+            return selectCandidatePlans(parsed, targetHeight, requestedQuality).map { plan ->
+                ExtractedStreamResult(
+                    videoId = videoId,
+                    title = parsed.title,
+                    channelName = parsed.channelName,
+                    durationSec = parsed.durationSec,
+                    userAgent = newestEntry.userAgent,
+                    plan = plan,
+                    parsedStreams = parsed,
+                    extraHeaders = headers
+                )
+            }
+        }
+
+        private fun extractVideoIdFromUrlOrReferer(rawUrl: String, referer: String?): String? {
+            if (!referer.isNullOrBlank()) {
+                val match = Regex("""[?&]v=([a-zA-Z0-9_-]{11})""").find(referer)
+                    ?: Regex("""/(?:shorts|embed)/([a-zA-Z0-9_-]{11})""").find(referer)
+                if (match != null) return match.groupValues[1]
+            }
+            val urlDocId = Regex("""[?&]docid=([a-zA-Z0-9_-]{11})""").find(rawUrl)
+            return urlDocId?.groupValues?.getOrNull(1)
+        }
+
+        private fun safeDecode(value: String): String {
+            return runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+        }
+
+        private fun inferHeightFromItag(itag: Int): Int = when (itag) {
+            160, 278, 394 -> 144
+            133, 242, 395 -> 240
+            18, 134, 243, 396 -> 360
+            59, 78, 135, 244, 397 -> 480
+            22, 136, 247, 298, 302, 398 -> 720
+            37, 137, 248, 299, 303, 399 -> 1080
+            else -> 360
+        }
 
         fun defaultHttpClient(): OkHttpClient {
             return OkHttpClient.Builder()
@@ -627,26 +863,41 @@ class YoutubeStreamExtractor(
             )
         }
 
-        fun selectBestPlan(
+        /**
+         * Produces ordered distinct candidate [DownloadPlan]s from a parsed player response so
+         * the downloader can fall back cleanly from AdaptiveSplit to progressive Muxed MP4 or HLS
+         * within the same client profile if YouTube rejects adaptive formats.
+         */
+        fun selectCandidatePlans(
             parsed: ParsedPlayerStreams,
             targetHeight: Int,
             requestedQuality: String
-        ): DownloadPlan? {
-            // 1. Single-file progressive muxed MP4 if it matches target resolution (e.g. 360p itag 18 or 720p itag 22)
+        ): List<DownloadPlan> {
+            val plans = mutableListOf<DownloadPlan>()
+            val seenTypes = HashSet<String>()
+
+            fun addPlan(tag: String, plan: DownloadPlan) {
+                if (seenTypes.add(tag)) plans.add(plan)
+            }
+
+            // 1. Exact-resolution progressive muxed MP4 (e.g. 360p itag 18 or 720p itag 22)
             val mp4Muxed = parsed.muxedFormats.filter { it.mimeType.lowercase().contains("video/mp4") }
             val exactMuxed = mp4Muxed
                 .filter { it.height in (targetHeight - 60)..(targetHeight + 60) }
                 .maxByOrNull { it.bitrate }
             if (exactMuxed != null) {
-                return DownloadPlan.MuxedStream(
-                    url = exactMuxed.url,
-                    contentLength = exactMuxed.contentLength,
-                    qualityLabel = requestedQuality,
-                    mimeType = exactMuxed.mimeType
+                addPlan(
+                    "mux:${exactMuxed.url}",
+                    DownloadPlan.MuxedStream(
+                        url = exactMuxed.url,
+                        contentLength = exactMuxed.contentLength,
+                        qualityLabel = requestedQuality,
+                        mimeType = exactMuxed.mimeType
+                    )
                 )
             }
 
-            // 2. Adaptive MP4 (H.264/avc1) + M4A (AAC/mp4a) — played together via Media3 MergingMediaSource
+            // 2. Adaptive MP4 (H.264/avc1 preferred over av01) + M4A (AAC/mp4a)
             val mp4Videos = parsed.adaptiveVideoFormats.filter {
                 val m = it.mimeType.lowercase()
                 m.startsWith("video/mp4") && !m.contains("av01")
@@ -656,61 +907,80 @@ class YoutubeStreamExtractor(
             val mp4Audios = parsed.adaptiveAudioFormats.filter {
                 it.mimeType.lowercase().startsWith("audio/mp4")
             }
-
             if (mp4Videos.isNotEmpty() && mp4Audios.isNotEmpty()) {
                 val chosenVideo = pickBestVideoByHeight(mp4Videos, targetHeight)
                 val chosenAudio = pickBestAudio(mp4Audios)
                 if (chosenVideo != null && chosenAudio != null) {
-                    return DownloadPlan.AdaptiveSplit(
-                        videoUrl = chosenVideo.url,
-                        videoBytes = chosenVideo.contentLength,
-                        audioUrl = chosenAudio.url,
-                        audioBytes = chosenAudio.contentLength,
-                        qualityLabel = requestedQuality,
-                        isWebm = false
+                    addPlan(
+                        "adap_mp4:${chosenVideo.url}",
+                        DownloadPlan.AdaptiveSplit(
+                            videoUrl = chosenVideo.url,
+                            videoBytes = chosenVideo.contentLength,
+                            audioUrl = chosenAudio.url,
+                            audioBytes = chosenAudio.contentLength,
+                            qualityLabel = requestedQuality,
+                            isWebm = false
+                        )
                     )
                 }
             }
 
-            // 3. Adaptive WebM (VP9 + Opus) — natively supported by ExoPlayer MergingMediaSource
+            // 3. Adaptive WebM (VP9 + Opus)
             val webmVideos = parsed.adaptiveVideoFormats.filter { it.mimeType.lowercase().startsWith("video/webm") }
             val webmAudios = parsed.adaptiveAudioFormats.filter { it.mimeType.lowercase().startsWith("audio/webm") }
             if (webmVideos.isNotEmpty() && webmAudios.isNotEmpty()) {
                 val chosenVideo = pickBestVideoByHeight(webmVideos, targetHeight)
                 val chosenAudio = pickBestAudio(webmAudios)
                 if (chosenVideo != null && chosenAudio != null) {
-                    return DownloadPlan.AdaptiveSplit(
-                        videoUrl = chosenVideo.url,
-                        videoBytes = chosenVideo.contentLength,
-                        audioUrl = chosenAudio.url,
-                        audioBytes = chosenAudio.contentLength,
-                        qualityLabel = requestedQuality,
-                        isWebm = true
+                    addPlan(
+                        "adap_webm:${chosenVideo.url}",
+                        DownloadPlan.AdaptiveSplit(
+                            videoUrl = chosenVideo.url,
+                            videoBytes = chosenVideo.contentLength,
+                            audioUrl = chosenAudio.url,
+                            audioBytes = chosenAudio.contentLength,
+                            qualityLabel = requestedQuality,
+                            isWebm = true
+                        )
                     )
                 }
             }
 
-            // 4. Fallback to any progressive muxed MP4 if available
+            // 4. Fallback to any progressive muxed MP4 (e.g. itag 18 360p)
             val anyMuxed = mp4Muxed.minByOrNull { abs(it.height - targetHeight) }
             if (anyMuxed != null) {
-                return DownloadPlan.MuxedStream(
-                    url = anyMuxed.url,
-                    contentLength = anyMuxed.contentLength,
-                    qualityLabel = "${anyMuxed.height}p",
-                    mimeType = anyMuxed.mimeType
+                addPlan(
+                    "mux:${anyMuxed.url}",
+                    DownloadPlan.MuxedStream(
+                        url = anyMuxed.url,
+                        contentLength = anyMuxed.contentLength,
+                        qualityLabel = if (anyMuxed.height > 0) "${anyMuxed.height}p" else requestedQuality,
+                        mimeType = anyMuxed.mimeType
+                    )
                 )
             }
 
             // 5. Fallback to HLS manifest if present
             if (!parsed.hlsManifestUrl.isNullOrBlank()) {
-                return DownloadPlan.HlsStream(
-                    masterManifestUrl = parsed.hlsManifestUrl,
-                    targetHeight = targetHeight,
-                    qualityLabel = requestedQuality
+                addPlan(
+                    "hls:${parsed.hlsManifestUrl}",
+                    DownloadPlan.HlsStream(
+                        masterManifestUrl = parsed.hlsManifestUrl,
+                        targetHeight = targetHeight,
+                        qualityLabel = requestedQuality
+                    )
                 )
             }
 
-            return null
+            return plans
+        }
+
+        fun selectBestPlan(
+            parsed: ParsedPlayerStreams,
+            targetHeight: Int,
+            requestedQuality: String
+        ): DownloadPlan? {
+            return selectCandidatePlans(parsed, targetHeight, requestedQuality).firstOrNull()
         }
 
         private fun pickBestVideoByHeight(
@@ -798,7 +1068,7 @@ class YoutubeStreamExtractor(
 
         private fun resolveUrl(baseUrl: String, ref: String): String {
             return runCatching {
-                java.net.URI(baseUrl).resolve(ref).toString()
+                URI(baseUrl).resolve(ref).toString()
             }.getOrDefault(ref)
         }
 
@@ -809,6 +1079,8 @@ class YoutubeStreamExtractor(
                 clientId = "28",
                 clientVersion = "1.60.19",
                 userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                usesAndroidVrVisitorData = true,
+                sendOriginHeader = false,
                 buildPayload = { videoId, visitorData ->
                     JSONObject().apply {
                         put("videoId", videoId)
@@ -837,7 +1109,9 @@ class YoutubeStreamExtractor(
                 clientId = "5",
                 clientVersion = "20.10.4",
                 userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                buildPayload = { videoId, visitorData ->
+                usesAndroidVrVisitorData = false,
+                sendOriginHeader = false,
+                buildPayload = { videoId, _ ->
                     JSONObject().apply {
                         put("videoId", videoId)
                         put("contentCheckOk", true)
@@ -851,9 +1125,6 @@ class YoutubeStreamExtractor(
                             .put("osVersion", "18.3.2.22D82")
                             .put("hl", "en")
                             .put("gl", "US")
-                        if (!visitorData.isNullOrBlank()) {
-                            clientObj.put("visitorData", visitorData)
-                        }
                         put("context", JSONObject().put("client", clientObj))
                     }
                 }
@@ -862,26 +1133,50 @@ class YoutubeStreamExtractor(
                 label = "ANDROID",
                 clientName = "ANDROID",
                 clientId = "3",
-                clientVersion = "20.10.38",
-                userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip",
-                buildPayload = { videoId, visitorData ->
+                clientVersion = "19.44.38",
+                userAgent = "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip",
+                usesAndroidVrVisitorData = false,
+                sendOriginHeader = false,
+                buildPayload = { videoId, _ ->
                     JSONObject().apply {
                         put("videoId", videoId)
                         put("contentCheckOk", true)
                         put("racyCheckOk", true)
                         val clientObj = JSONObject()
                             .put("clientName", "ANDROID")
-                            .put("clientVersion", "20.10.38")
-                            .put("androidSdkVersion", 35)
+                            .put("clientVersion", "19.44.38")
+                            .put("androidSdkVersion", 34)
                             .put("osName", "Android")
-                            .put("osVersion", "15")
+                            .put("osVersion", "14")
                             .put("deviceMake", "Google")
                             .put("deviceModel", "Pixel 8")
                             .put("hl", "en")
                             .put("gl", "US")
-                        if (!visitorData.isNullOrBlank()) {
-                            clientObj.put("visitorData", visitorData)
-                        }
+                        put("context", JSONObject().put("client", clientObj))
+                    }
+                }
+            ),
+            ClientProfile(
+                label = "ANDROID_TESTSUITE",
+                clientName = "ANDROID_TESTSUITE",
+                clientId = "30",
+                clientVersion = "1.9",
+                userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 13) gzip",
+                usesAndroidVrVisitorData = false,
+                sendOriginHeader = false,
+                buildPayload = { videoId, _ ->
+                    JSONObject().apply {
+                        put("videoId", videoId)
+                        put("contentCheckOk", true)
+                        put("racyCheckOk", true)
+                        val clientObj = JSONObject()
+                            .put("clientName", "ANDROID_TESTSUITE")
+                            .put("clientVersion", "1.9")
+                            .put("androidSdkVersion", 33)
+                            .put("osName", "Android")
+                            .put("osVersion", "13")
+                            .put("hl", "en")
+                            .put("gl", "US")
                         put("context", JSONObject().put("client", clientObj))
                     }
                 }
@@ -892,7 +1187,9 @@ class YoutubeStreamExtractor(
                 clientId = "85",
                 clientVersion = "2.0",
                 userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-                buildPayload = { videoId, visitorData ->
+                usesAndroidVrVisitorData = false,
+                sendOriginHeader = true,
+                buildPayload = { videoId, _ ->
                     JSONObject().apply {
                         put("videoId", videoId)
                         put("contentCheckOk", true)
@@ -902,9 +1199,6 @@ class YoutubeStreamExtractor(
                             .put("clientVersion", "2.0")
                             .put("hl", "en")
                             .put("gl", "US")
-                        if (!visitorData.isNullOrBlank()) {
-                            clientObj.put("visitorData", visitorData)
-                        }
                         put(
                             "context",
                             JSONObject()

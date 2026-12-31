@@ -277,6 +277,7 @@ class VideoDownloadManager(
             cleanupTempFiles(videoId)
             deleteLocalFilesForVideo(offlineVideosDir, videoId)
         }
+        val extraHeaders = extracted.extraHeaders
         return when (val plan = extracted.plan) {
             is DownloadPlan.MuxedStream -> {
                 val targetFile = File(offlineVideosDir, "video_$videoId.mp4")
@@ -286,6 +287,7 @@ class VideoDownloadManager(
                 val finalBytes = downloadStreamWithResume(
                     url = plan.url,
                     userAgent = extracted.userAgent,
+                    extraHeaders = extraHeaders,
                     destFile = partFile,
                     knownTotalBytes = total,
                     onBytesProgress = { done, totalBytes ->
@@ -317,12 +319,18 @@ class VideoDownloadManager(
 
                 val estTotal = (plan.videoBytes + plan.audioBytes).coerceAtLeast(0L)
                 var audioDone = if (targetAudioFile.exists()) targetAudioFile.length() else 0L
-                var resolvedAudioTotal = if (targetAudioFile.exists()) targetAudioFile.length() else plan.audioBytes
 
-                if (!targetAudioFile.exists() || targetAudioFile.length() <= 512L) {
-                    resolvedAudioTotal = downloadStreamWithResume(
+                if (!targetAudioFile.exists() || targetAudioFile.length() <= 512L ||
+                    (plan.audioBytes > 0L && kotlin.math.abs(targetAudioFile.length() - plan.audioBytes) > 2048L)
+                ) {
+                    if (targetAudioFile.exists() && plan.audioBytes > 0L && kotlin.math.abs(targetAudioFile.length() - plan.audioBytes) > 2048L) {
+                        targetAudioFile.delete()
+                        audioDone = 0L
+                    }
+                    downloadStreamWithResume(
                         url = plan.audioUrl,
                         userAgent = extracted.userAgent,
+                        extraHeaders = extraHeaders,
                         destFile = audioPart,
                         knownTotalBytes = plan.audioBytes,
                         onBytesProgress = { done, actualAudioTotal ->
@@ -346,6 +354,7 @@ class VideoDownloadManager(
                 val finalVideoBytes = downloadStreamWithResume(
                     url = plan.videoUrl,
                     userAgent = extracted.userAgent,
+                    extraHeaders = extraHeaders,
                     destFile = videoPart,
                     knownTotalBytes = plan.videoBytes,
                     onBytesProgress = { done, actualVideoTotal ->
@@ -372,6 +381,7 @@ class VideoDownloadManager(
                     masterUrl = plan.masterManifestUrl,
                     targetHeight = plan.targetHeight,
                     userAgent = extracted.userAgent,
+                    extraHeaders = extraHeaders,
                     displayTitle = displayTitle,
                     onNotificationProgress = onNotificationProgress
                 )
@@ -391,6 +401,7 @@ class VideoDownloadManager(
     private suspend fun downloadStreamWithResume(
         url: String,
         userAgent: String,
+        extraHeaders: Map<String, String> = emptyMap(),
         destFile: File,
         knownTotalBytes: Long,
         onBytesProgress: suspend (downloaded: Long, totalBytes: Long) -> Unit
@@ -398,7 +409,11 @@ class VideoDownloadManager(
         destFile.parentFile?.mkdirs()
         var downloaded = if (destFile.exists()) destFile.length() else 0L
         var totalBytes = knownTotalBytes
-        if (totalBytes > 0L && downloaded >= totalBytes) {
+        if (totalBytes > 0L && downloaded > totalBytes) {
+            // Partial file came from a larger quality/format; discard and start cleanly from byte 0
+            destFile.delete()
+            downloaded = 0L
+        } else if (totalBytes > 0L && downloaded == totalBytes) {
             onBytesProgress(downloaded, totalBytes)
             return downloaded
         }
@@ -410,6 +425,7 @@ class VideoDownloadManager(
             val reqBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", userAgent)
+            extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
             // Send plain GET when starting at byte 0; only use open-ended Range on resume after drop.
             // YouTube CDN edge servers frequently 403 repeated small chunked Range requests from byte 0.
             if (downloaded > 0L) {
@@ -436,17 +452,27 @@ class VideoDownloadManager(
                         throw IOException("HTTP ${resp.code}")
                     }
 
+                    val contentRange = resp.header("Content-Range")
+                    val slashIdx = contentRange?.lastIndexOf('/') ?: -1
+                    val parsedFromRange = if (slashIdx >= 0) {
+                        contentRange?.substring(slashIdx + 1)?.trim()?.toLongOrNull()
+                    } else null
+
+                    if (resp.code == 206 && knownTotalBytes > 0L && parsedFromRange != null &&
+                        kotlin.math.abs(parsedFromRange - knownTotalBytes) > 2048L
+                    ) {
+                        // Partial temp file belongs to a different format/quality; restart from byte 0
+                        if (destFile.exists()) destFile.delete()
+                        downloaded = 0L
+                        return@use
+                    }
+
                     val append = resp.code == 206 && downloaded > 0L
                     if (!append && downloaded > 0L) {
                         downloaded = 0L
                     }
 
                     if (totalBytes <= 0L) {
-                        val contentRange = resp.header("Content-Range")
-                        val slashIdx = contentRange?.lastIndexOf('/') ?: -1
-                        val parsedFromRange = if (slashIdx >= 0) {
-                            contentRange?.substring(slashIdx + 1)?.trim()?.toLongOrNull()
-                        } else null
                         totalBytes = parsedFromRange ?: run {
                             val cl = resp.body?.contentLength() ?: -1L
                             if (cl > 0L) downloaded + cl else 0L
@@ -505,19 +531,20 @@ class VideoDownloadManager(
         masterUrl: String,
         targetHeight: Int,
         userAgent: String,
+        extraHeaders: Map<String, String> = emptyMap(),
         displayTitle: String,
         onNotificationProgress: (title: String, progress: Int, downloadedBytes: Long, totalBytes: Long, indeterminate: Boolean) -> Unit
     ): Pair<File, Long> {
-        val masterText = fetchText(masterUrl, userAgent)
+        val masterText = fetchText(masterUrl, userAgent, extraHeaders)
         val selection = YoutubeStreamExtractor.parseHlsMasterPlaylist(masterUrl, masterText, targetHeight)
             ?: throw IOException("No playable HLS variants found")
 
-        val videoPlaylistText = fetchText(selection.videoVariantUrl, userAgent)
+        val videoPlaylistText = fetchText(selection.videoVariantUrl, userAgent, extraHeaders)
         val videoSegments = YoutubeStreamExtractor.parseHlsMediaSegments(selection.videoVariantUrl, videoPlaylistText)
         if (videoSegments.isEmpty()) throw IOException("HLS playlist has no video segments")
 
         val audioSegments = if (!selection.audioPlaylistUrl.isNullOrBlank()) {
-            val audioPlaylistText = fetchText(selection.audioPlaylistUrl, userAgent)
+            val audioPlaylistText = fetchText(selection.audioPlaylistUrl, userAgent, extraHeaders)
             YoutubeStreamExtractor.parseHlsMediaSegments(selection.audioPlaylistUrl, audioPlaylistText)
         } else {
             emptyList()
@@ -538,6 +565,7 @@ class VideoDownloadManager(
             totalBytesWritten += downloadSegmentList(
                 segments = audioSegments,
                 userAgent = userAgent,
+                extraHeaders = extraHeaders,
                 partFile = audioPart,
                 onSegmentFinished = { addedBytes ->
                     completedSegments++
@@ -559,6 +587,7 @@ class VideoDownloadManager(
         totalBytesWritten += downloadSegmentList(
             segments = videoSegments,
             userAgent = userAgent,
+            extraHeaders = extraHeaders,
             partFile = videoPart,
             onSegmentFinished = { addedBytes ->
                 completedSegments++
@@ -580,6 +609,7 @@ class VideoDownloadManager(
     private suspend fun downloadSegmentList(
         segments: List<String>,
         userAgent: String,
+        extraHeaders: Map<String, String> = emptyMap(),
         partFile: File,
         onSegmentFinished: suspend (accumulatedFileBytes: Long) -> Unit
     ): Long {
@@ -593,8 +623,9 @@ class VideoDownloadManager(
                 var segAttempts = 0
                 while (coroutineContext.isActive) {
                     try {
-                        val req = Request.Builder().url(segUrl).header("User-Agent", userAgent).build()
-                        httpClient.newCall(req).execute().use { resp ->
+                        val reqBuilder = Request.Builder().url(segUrl).header("User-Agent", userAgent)
+                        extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+                        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                             if (resp.code == 403 || resp.code == 410) {
                                 throw StreamRejectedException(resp.code, "HLS segment HTTP ${resp.code}")
                             }
@@ -629,9 +660,10 @@ class VideoDownloadManager(
         return bytesWritten
     }
 
-    private fun fetchText(url: String, userAgent: String): String {
-        val req = Request.Builder().url(url).header("User-Agent", userAgent).build()
-        httpClient.newCall(req).execute().use { resp ->
+    private fun fetchText(url: String, userAgent: String, extraHeaders: Map<String, String> = emptyMap()): String {
+        val reqBuilder = Request.Builder().url(url).header("User-Agent", userAgent)
+        extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             return resp.body?.string().orEmpty()
         }

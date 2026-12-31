@@ -149,7 +149,12 @@ class VideoListAdapter(
                 VideoEntity.DOWNLOAD_STATUS_FAILED -> {
                     binding.downloadProgressBar.visibility = View.GONE
                     binding.tvSavedTime.setTextColor(ContextCompat.getColor(ctx, R.color.yt_red))
-                    binding.tvSavedTime.text = ctx.getString(R.string.download_status_failed)
+                    val err = item.downloadError.trim()
+                    binding.tvSavedTime.text = if (err.isNotBlank()) {
+                        ctx.getString(R.string.download_status_failed_reason, err.take(36))
+                    } else {
+                        ctx.getString(R.string.download_status_failed)
+                    }
                 }
                 VideoEntity.DOWNLOAD_STATUS_COMPLETED -> {
                     binding.downloadProgressBar.visibility = View.GONE

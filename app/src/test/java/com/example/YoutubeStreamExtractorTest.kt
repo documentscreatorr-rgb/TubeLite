@@ -132,4 +132,96 @@ class YoutubeStreamExtractorTest {
             segments
         )
     }
+
+    @Test
+    fun `selectCandidatePlans emits adaptive, muxed, and HLS fallback plans in priority order`() {
+        val sampleJson = JSONObject().apply {
+            put(
+                "videoDetails",
+                JSONObject()
+                    .put("title", "Fallback Test Video")
+                    .put("author", "Creator")
+                    .put("lengthSeconds", "120")
+            )
+            put(
+                "streamingData",
+                JSONObject()
+                    .put(
+                        "formats",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("itag", 18)
+                                .put("url", "https://cdn.example.com/mux_360.mp4")
+                                .put("mimeType", "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"")
+                                .put("width", 640)
+                                .put("height", 360)
+                                .put("bitrate", 650000)
+                                .put("contentLength", "8000000")
+                        )
+                    )
+                    .put(
+                        "adaptiveFormats",
+                        JSONArray()
+                            .put(
+                                JSONObject()
+                                    .put("itag", 136)
+                                    .put("url", "https://cdn.example.com/video_720.mp4")
+                                    .put("mimeType", "video/mp4; codecs=\"avc1.4d401f\"")
+                                    .put("width", 1280)
+                                    .put("height", 720)
+                                    .put("bitrate", 1400000)
+                                    .put("contentLength", "20000000")
+                            )
+                            .put(
+                                JSONObject()
+                                    .put("itag", 140)
+                                    .put("url", "https://cdn.example.com/audio_128.m4a")
+                                    .put("mimeType", "audio/mp4; codecs=\"mp4a.40.2\"")
+                                    .put("bitrate", 130000)
+                                    .put("contentLength", "2000000")
+                            )
+                    )
+                    .put("hlsManifestUrl", "https://manifest.example.com/master.m3u8")
+            )
+        }
+
+        val parsed = YoutubeStreamExtractor.parsePlayerResponseJson("dQw4w9WgXcQ", sampleJson)
+        val plans = YoutubeStreamExtractor.selectCandidatePlans(parsed, 720, "720p")
+        assertEquals(3, plans.size)
+        assertTrue(plans[0] is DownloadPlan.AdaptiveSplit)
+        assertTrue(plans[1] is DownloadPlan.MuxedStream)
+        assertTrue(plans[2] is DownloadPlan.HlsStream)
+    }
+
+    @Test
+    fun `parseCapturedWebViewUrl strips transient range and ump params while preserving signed tokens`() {
+        val rawUrl = "https://rr3---sn-test.googlevideo.com/videoplayback" +
+            "?expire=1799999999&ei=abc&ip=1.2.3.4&id=o-test&itag=136&source=youtube" +
+            "&sparams=expire%2Cei%2Cip%2Cid%2Citag%2Csource%2Cmime%2Cclen" +
+            "&mime=video%2Fmp4&clen=28000000&n=decodedN&pot=webPotToken" +
+            "&range=0-131071&rn=1&rbuf=0&ump=1&srfvp=1&alr=yes"
+
+        val parsed = YoutubeStreamExtractor.parseCapturedWebViewUrl(
+            videoId = "dQw4w9WgXcQ",
+            rawUrl = rawUrl,
+            userAgent = "Mozilla/5.0 Test"
+        )
+        assertNotNull(parsed)
+        assertEquals(136, parsed!!.itag)
+        assertEquals(720, parsed.height)
+        assertEquals(28_000_000L, parsed.contentLength)
+        assertTrue(parsed.isVideo)
+        assertTrue(!parsed.cleanUrl.contains("range="))
+        assertTrue(!parsed.cleanUrl.contains("ump="))
+        assertTrue(!parsed.cleanUrl.contains("srfvp="))
+        assertTrue(parsed.cleanUrl.contains("pot=webPotToken"))
+        assertTrue(parsed.cleanUrl.contains("n=decodedN"))
+        assertTrue(parsed.cleanUrl.contains("clen=28000000"))
+
+        val sqLiveUrl = "$rawUrl&sq=12"
+        assertEquals(
+            null,
+            YoutubeStreamExtractor.parseCapturedWebViewUrl("dQw4w9WgXcQ", sqLiveUrl, "Mozilla/5.0 Test")
+        )
+    }
 }

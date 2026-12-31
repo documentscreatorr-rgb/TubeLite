@@ -110,6 +110,7 @@ class WatchMiniPlayerController(
     val shouldKeepPlayingInPip: Boolean
         get() = state != WatchPlayerState.HIDDEN && !userPaused
 
+    @Volatile
     var activeVideoId: String? = null
         private set
 
@@ -1152,6 +1153,19 @@ class WatchMiniPlayerController(
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val url = request?.url?.toString() ?: return null
+                if (url.contains("googlevideo.com/videoplayback")) {
+                    val headers = request.requestHeaders
+                    val reqUa = headers?.get("User-Agent") ?: userAgent
+                    val reqReferer = headers?.get("Referer")
+                    val reqOrigin = headers?.get("Origin")
+                    com.example.download.YoutubeStreamExtractor.recordWebViewInterceptedStream(
+                        activeVideoId = activeVideoId,
+                        rawUrl = url,
+                        userAgent = reqUa,
+                        refererHeader = reqReferer,
+                        originHeader = reqOrigin
+                    )
+                }
                 if (adBlockEngine.shouldBlockRequest(url)) {
                     return adBlockEngine.createResponseForBlockedUrl(url)
                 }
@@ -2074,6 +2088,12 @@ class WatchMiniPlayerController(
         }
         if (durationSec > 0) {
             this.durationSec = durationSec
+            com.example.download.YoutubeStreamExtractor.recordWebViewVideoMeta(
+                videoId = activeVideoId,
+                title = activeVideoTitle,
+                channelName = activeVideoChannel,
+                durationSec = durationSec
+            )
             val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
             binding.miniPlayerProgress.progress = permille
             host.onWatchProgressBarChanged(permille)
