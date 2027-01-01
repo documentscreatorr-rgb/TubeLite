@@ -29,7 +29,8 @@ class LandscapeGestureController(
     private val window: Window,
     private val brightnessBinding: LayoutVerticalGestureMeterBinding,
     private val volumeBinding: LayoutVerticalGestureMeterBinding,
-    private val seekPreviewPill: TextView? = null
+    private val seekPreviewPill: TextView? = null,
+    private val audioSessionIdProvider: (() -> Int)? = null
 ) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -40,6 +41,7 @@ class LandscapeGestureController(
     private var brightnessValue: Float = -1f
     private var volumeNorm: Float = -1f // 0.0f..1.0f = system volume; 1.0f..2.0f = LoudnessEnhancer boost
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var lastAudioSessionId: Int = -1
     private var lastAppliedStreamStep: Int = -1
 
     private var seekActive: Boolean = false
@@ -183,10 +185,11 @@ class LandscapeGestureController(
 
     private fun recomputeSeekTarget(): Int {
         val fullSweepSec = when {
-            seekDurationSec in 1..120 -> maxOf(15f, seekDurationSec * 0.65f)
-            seekDurationSec in 121..900 -> 90f
-            seekDurationSec > 900 -> minOf(180f, seekDurationSec * 0.25f)
-            else -> 30f
+            seekDurationSec in 1..60 -> maxOf(10f, seekDurationSec * 0.40f)
+            seekDurationSec in 61..300 -> 24f
+            seekDurationSec in 301..1200 -> 36f
+            seekDurationSec > 1200 -> 45f
+            else -> 20f
         }
         val rawDelta = (seekLastDxNorm * fullSweepSec).roundToInt()
         val maxSec = when {
@@ -274,6 +277,7 @@ class LandscapeGestureController(
             loudnessEnhancer?.release()
         }
         loudnessEnhancer = null
+        lastAudioSessionId = -1
     }
 
     private fun readInitialBrightness(): Float {
@@ -335,9 +339,18 @@ class LandscapeGestureController(
             }
             return
         }
+        val targetSessionId = audioSessionIdProvider?.invoke()?.takeIf { it > 0 } ?: 0
         runCatching {
-            val enhancer = loudnessEnhancer ?: LoudnessEnhancer(0).also {
+            if (loudnessEnhancer != null && lastAudioSessionId != targetSessionId) {
+                runCatching {
+                    loudnessEnhancer?.enabled = false
+                    loudnessEnhancer?.release()
+                }
+                loudnessEnhancer = null
+            }
+            val enhancer = loudnessEnhancer ?: LoudnessEnhancer(targetSessionId).also {
                 loudnessEnhancer = it
+                lastAudioSessionId = targetSessionId
             }
             val gainMb = (boostFraction * MAX_BOOST_MB).roundToInt().coerceIn(0, MAX_BOOST_MB)
             enhancer.setTargetGain(gainMb)

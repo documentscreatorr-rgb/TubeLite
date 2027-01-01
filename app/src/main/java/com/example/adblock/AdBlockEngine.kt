@@ -1918,10 +1918,16 @@ class AdBlockEngine(
             .ytm-progress-bar-line,
             .progress-bar-line,
             .ytProgressBarHost,
+            .ytProgressBarLineProgressBar,
             .ytProgressBarLineProgressBarLine,
+            .ytProgressBarPlayheadHost,
+            .ytProgressBarPlayheadProgressBarPlayheadDot,
             .ytp-scrubber-container,
             .ytp-scrubber-button,
-            [role="slider"] {
+            [role="slider"],
+            [class*="progress-bar" i],
+            [class*="ProgressBar" i],
+            [class*="scrubber" i] {
               touch-action: none !important;
               -webkit-user-select: none !important;
               user-select: none !important;
@@ -4688,7 +4694,7 @@ class AdBlockEngine(
               const box = document.querySelector('#movie_player, .html5-video-player, #player-container-id, ytm-player');
               if (box && typeof box.getBoundingClientRect === 'function') {
                 const r = box.getBoundingClientRect();
-                if (r.height > 40 && clientY >= (r.top + r.height * 0.68) && clientY <= (r.bottom + 12)) {
+                if (r.height > 40 && clientY >= (r.top + r.height * 0.60) && clientY <= (r.bottom + 14)) {
                   return true;
                 }
               }

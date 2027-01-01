@@ -1049,4 +1049,72 @@ class ExampleRobolectricTest {
         offlineFile.delete()
         mainController.pause().stop().destroy()
     }
+
+    @Test
+    fun `landscape gesture controller uses controlled symmetric seek sweep forward and backward`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val inflater = LayoutInflater.from(activity)
+        val controller = LandscapeGestureController(
+            context = activity,
+            window = activity.window,
+            brightnessBinding = LayoutVerticalGestureMeterBinding.inflate(inflater),
+            volumeBinding = LayoutVerticalGestureMeterBinding.inflate(inflater),
+            seekPreviewPill = android.widget.TextView(activity).apply { visibility = View.GONE }
+        )
+
+        val sid = controller.beginSeekGesture(cachedSec = 200, cachedDurationSec = 600, anchorIsLive = true)
+        controller.updateSeekAnchor(sid, liveCurrentSec = 200, liveDurationSec = 600)
+
+        // Half-screen drag forward stays fine-grained (<= 25s on a 10m video)
+        val forwardTarget = controller.adjustSeekBy(totalDxNorm = 0.50f)!!
+        assertTrue("Expected controlled forward target ($forwardTarget) in 205..225", forwardTarget in 205..225)
+
+        // Reversing backward past start in the same drag smoothly rewinds below anchor
+        val backwardTarget = controller.adjustSeekBy(totalDxNorm = -0.50f)!!
+        assertTrue("Expected symmetric backward target ($backwardTarget) in 175..195", backwardTarget in 175..195)
+        assertEquals(backwardTarget, controller.finishSeekGesture(commit = true))
+    }
+
+    @Test
+    fun `zoom controller toggleOriginalAndFill toggles between original and fill and syncs callback`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val zoomBinding = LayoutLandscapeZoomHudBinding.inflate(LayoutInflater.from(activity))
+        val stateCallbacks = mutableListOf<Pair<Float, Boolean>>()
+        val controller = LandscapeZoomController(
+            binding = zoomBinding,
+            onApplyZoomToWeb = { _, _, _, _ -> },
+            onQueryFillScale = { cb -> cb(1.32f) },
+            onZoomStateChanged = { scale, filledOrMore -> stateCallbacks.add(scale to filledOrMore) }
+        )
+        controller.setup()
+        controller.activate(showHudImmediately = false)
+
+        assertTrue(controller.toggleOriginalAndFill())
+        assertEquals(1.32f, controller.scale, 0.01f)
+        assertTrue(stateCallbacks.last().second)
+
+        assertFalse(controller.toggleOriginalAndFill())
+        assertEquals(1.0f, controller.scale, 0.01f)
+        assertFalse(stateCallbacks.last().second)
+    }
+
+    @Test
+    fun `offline player hosts online-parity zoom container, brightness and volume meters, and seek pill`() {
+        val offlineController = Robolectric.buildActivity(
+            com.example.ui.player.OfflinePlayerActivity::class.java,
+            com.example.ui.player.OfflinePlayerActivity.createIntent(
+                androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+                "non_existent_id"
+            )
+        ).setup()
+        val activity = offlineController.get()
+
+        assertTrue(activity.findViewById<View>(R.id.offlineZoomContainer) is ZoomableFrameLayout)
+        assertTrue(activity.findViewById<View>(R.id.brightnessVerticalHud) != null)
+        assertTrue(activity.findViewById<View>(R.id.volumeVerticalHud) != null)
+        assertTrue(activity.findViewById<View>(R.id.offlineZoomHud) != null)
+        assertTrue(activity.findViewById<View>(R.id.tvSeekPreviewPill) != null)
+
+        offlineController.pause().stop().destroy()
+    }
 }

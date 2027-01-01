@@ -12,6 +12,7 @@ import android.os.Looper
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
@@ -26,11 +27,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.ui.AspectRatioFrameLayout
 import com.example.R
 import com.example.TubeLiteApp
 import com.example.data.local.VideoEntity
@@ -49,11 +50,14 @@ class OfflinePlayerActivity : AppCompatActivity() {
     private var currentVideo: VideoEntity? = null
     private var videoId: String = ""
 
+    private lateinit var offlineZoomController: LandscapeZoomController
+    private lateinit var landscapeGestureController: LandscapeGestureController
+    private var videoAspectRatio: Float = 16f / 9f
+
     private val handler = Handler(Looper.getMainLooper())
     private var controlsVisible = true
     private var isScrubbing = false
     private var isLocked = false
-    private var isZoomFilled = false
     private var isLandscape = false
     private var currentSpeedIndex = 1 // 1.0x
     private var hasAppliedInitialSeek = false
@@ -79,8 +83,10 @@ class OfflinePlayerActivity : AppCompatActivity() {
 
         applySystemBarInsets()
         syncSystemBars()
+        setupZoomAndGestureControllers()
         setupControls()
         setupGestureOverlay()
+        syncZoomAndGestureFlags()
         loadVideoAndStartPlayer()
     }
 
@@ -153,15 +159,9 @@ class OfflinePlayerActivity : AppCompatActivity() {
         }
 
         binding.btnResizeMode.setOnClickListener {
-            isZoomFilled = !isZoomFilled
-            binding.playerView.resizeMode = if (isZoomFilled) {
-                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            } else {
-                AspectRatioFrameLayout.RESIZE_MODE_FIT
+            if (::offlineZoomController.isInitialized) {
+                offlineZoomController.toggleOriginalAndFill()
             }
-            binding.btnResizeMode.setImageResource(
-                if (isZoomFilled) R.drawable.ic_zoom_out else R.drawable.ic_zoom_in
-            )
             scheduleControlsAutoHide()
         }
 
@@ -258,10 +258,112 @@ class OfflinePlayerActivity : AppCompatActivity() {
         })
     }
 
+    private fun setupZoomAndGestureControllers() {
+        offlineZoomController = LandscapeZoomController(
+            binding = binding.offlineZoomHud,
+            onApplyZoomToWeb = { scale, panNormX, panNormY, animated ->
+                applyZoomToPlayerView(scale, panNormX, panNormY, animated)
+            },
+            onQueryFillScale = { callback ->
+                callback(computeFillScale())
+            },
+            onZoomStateChanged = { _, isZoomedOrFilled ->
+                syncResizeModeIcon(isZoomedOrFilled)
+            }
+        )
+        offlineZoomController.setup()
+
+        landscapeGestureController = LandscapeGestureController(
+            context = this,
+            window = window,
+            brightnessBinding = binding.brightnessVerticalHud,
+            volumeBinding = binding.volumeVerticalHud,
+            seekPreviewPill = binding.tvSeekPreviewPill,
+            audioSessionIdProvider = { player?.audioSessionId ?: 0 }
+        )
+
+        binding.offlineZoomContainer.currentScaleProvider = { offlineZoomController.scale }
+        binding.offlineZoomContainer.fillScaleProvider = { offlineZoomController.fillScale }
+        binding.offlineZoomContainer.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                if (::offlineZoomController.isInitialized && offlineZoomController.isActive) {
+                    offlineZoomController.refreshFillScale()
+                }
+            }
+        }
+        binding.offlineZoomContainer.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() = Unit
+
+            override fun onPinchScale(scaleFactor: Float) {
+                offlineZoomController.applyPinchScaleFactor(scaleFactor)
+            }
+
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) {
+                offlineZoomController.applyPanDelta(deltaNormX, deltaNormY)
+            }
+
+            override fun onGestureEnd() {
+                offlineZoomController.onGestureEnd()
+            }
+
+            override fun onBrightnessGestureStart() {
+                landscapeGestureController.beginBrightnessGesture()
+            }
+
+            override fun onBrightnessGestureDelta(deltaNorm: Float) {
+                landscapeGestureController.adjustBrightnessBy(deltaNorm)
+            }
+
+            override fun onVolumeGestureStart() {
+                landscapeGestureController.beginVolumeGesture()
+            }
+
+            override fun onVolumeGestureDelta(deltaNorm: Float) {
+                landscapeGestureController.adjustVolumeBy(deltaNorm)
+            }
+
+            override fun onMediaGestureEnd() {
+                landscapeGestureController.onGestureEnd()
+            }
+
+            override fun onSeekGestureStart() {
+                val exo = player ?: return
+                val curSec = (exo.currentPosition / 1000L).toInt().coerceAtLeast(0)
+                val durSec = (exo.duration / 1000L).toInt().coerceAtLeast(0)
+                landscapeGestureController.beginSeekGesture(
+                    cachedSec = curSec,
+                    cachedDurationSec = durSec,
+                    anchorIsLive = true
+                )
+                isScrubbing = true
+                handler.removeCallbacks(autoHideControlsRunnable)
+            }
+
+            override fun onSeekGestureDelta(totalDxNorm: Float) {
+                val targetSec = landscapeGestureController.adjustSeekBy(totalDxNorm)
+                if (targetSec != null) {
+                    updateScrubPreviewUi(targetSec)
+                }
+            }
+
+            override fun onSeekGestureEnd(commit: Boolean) {
+                isScrubbing = false
+                val targetSec = landscapeGestureController.finishSeekGesture(commit)
+                if (targetSec != null) {
+                    player?.seekTo(targetSec * 1000L)
+                    updateProgressUi()
+                }
+                scheduleControlsAutoHide()
+            }
+        }
+    }
+
     private fun setupGestureOverlay() {
         val detector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                     if (!isLocked) {
                         setControlsVisible(!controlsVisible)
@@ -282,6 +384,84 @@ class OfflinePlayerActivity : AppCompatActivity() {
         binding.gestureSurface.setOnTouchListener { _, event ->
             detector.onTouchEvent(event)
             true
+        }
+    }
+
+    private fun computeFillScale(): Float {
+        val w = binding.offlineZoomContainer.width.toFloat()
+        val h = binding.offlineZoomContainer.height.toFloat()
+        if (w <= 0f || h <= 0f || videoAspectRatio <= 0f) return 1.25f
+        val hostAspect = w / h
+        val raw = maxOf(hostAspect / videoAspectRatio, videoAspectRatio / hostAspect)
+        return raw.takeIf { it.isFinite() && it >= 1.05f }
+            ?.coerceAtMost(LandscapeZoomController.MAX_SCALE)
+            ?: 1.25f
+    }
+
+    private fun applyZoomToPlayerView(
+        scale: Float,
+        panNormX: Float,
+        panNormY: Float,
+        animated: Boolean
+    ) {
+        val view = binding.playerView
+        val w = binding.offlineZoomContainer.width.toFloat().coerceAtLeast(view.width.toFloat())
+        val h = binding.offlineZoomContainer.height.toFloat().coerceAtLeast(view.height.toFloat())
+        val tx = panNormX * w
+        val ty = panNormY * h
+        view.animate().cancel()
+        if (animated) {
+            view.animate()
+                .scaleX(scale)
+                .scaleY(scale)
+                .translationX(tx)
+                .translationY(ty)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } else {
+            view.scaleX = scale
+            view.scaleY = scale
+            view.translationX = tx
+            view.translationY = ty
+        }
+    }
+
+    private fun syncResizeModeIcon(isZoomedOrFilled: Boolean) {
+        binding.btnResizeMode.setImageResource(
+            if (isZoomedOrFilled) R.drawable.ic_zoom_out else R.drawable.ic_zoom_in
+        )
+    }
+
+    private fun syncZoomAndGestureFlags() {
+        val hasPlayableVideo = player != null && !binding.errorOverlay.isVisible
+        val active = hasPlayableVideo && !isLocked
+        binding.offlineZoomContainer.zoomEnabled = active
+        binding.offlineZoomContainer.landscapeGesturesEnabled = active
+        binding.offlineZoomContainer.seekGestureEnabled = active
+        binding.offlineZoomContainer.portraitMinimizeEnabled = false
+        if (::offlineZoomController.isInitialized) {
+            offlineZoomController.setHudSuppressed(!active)
+            if (active && !offlineZoomController.isActive) {
+                offlineZoomController.activate(showHudImmediately = false)
+            } else if (!hasPlayableVideo && offlineZoomController.isActive) {
+                offlineZoomController.deactivate(resetZoom = true)
+            } else if (active) {
+                offlineZoomController.refreshFillScale()
+            }
+        }
+        if (isLocked && ::landscapeGestureController.isInitialized) {
+            landscapeGestureController.hideImmediate()
+        }
+    }
+
+    private fun updateScrubPreviewUi(targetSec: Int) {
+        val exo = player ?: return
+        val dur = exo.duration.coerceAtLeast(0L)
+        val targetMs = (targetSec.toLong() * 1000L).coerceIn(0L, dur.takeIf { it > 0L } ?: Long.MAX_VALUE)
+        binding.tvPosition.text = formatTimeMs(targetMs)
+        if (dur > 0L) {
+            binding.seekBar.progress = ((targetMs * 1000L) / dur).toInt().coerceIn(0, 1000)
         }
     }
 
@@ -359,6 +539,19 @@ class OfflinePlayerActivity : AppCompatActivity() {
                     }
                 }
 
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) /
+                            videoSize.height.toFloat()
+                        if (ratio.isFinite() && ratio > 0.1f) {
+                            videoAspectRatio = ratio
+                            if (::offlineZoomController.isInitialized && offlineZoomController.isActive) {
+                                offlineZoomController.refreshFillScale()
+                            }
+                        }
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     showMissingFileError(error.localizedMessage ?: getString(R.string.msg_offline_file_missing))
                 }
@@ -375,6 +568,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
             instance.prepare()
             instance.playWhenReady = true
         }
+        syncZoomAndGestureFlags()
         syncPlayPauseIcon()
         scheduleControlsAutoHide()
     }
@@ -384,6 +578,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
         binding.loadingProgress.isVisible = false
         binding.tvErrorMessage.text = message
         binding.errorOverlay.isVisible = true
+        syncZoomAndGestureFlags()
     }
 
     private fun shareOfflineItem(item: VideoEntity) {
@@ -401,16 +596,18 @@ class OfflinePlayerActivity : AppCompatActivity() {
 
     private fun setScreenLocked(locked: Boolean) {
         isLocked = locked
+        binding.offlineZoomContainer.cancelActiveGesture()
         binding.offlineLockShield.isVisible = locked
         handler.removeCallbacks(autoHideUnlockRunnable)
         if (locked) {
             setControlsVisible(false)
             binding.btnUnlockOffline.isVisible = true
-            handler.postDelayed(autoHideUnlockRunnable, 1600L)
+            handler.postDelayed(autoHideUnlockRunnable, 2000L)
         } else {
             binding.btnUnlockOffline.isVisible = false
             setControlsVisible(true)
         }
+        syncZoomAndGestureFlags()
     }
 
     private fun setControlsVisible(visible: Boolean) {
@@ -516,6 +713,11 @@ class OfflinePlayerActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         syncSystemBars()
+        binding.offlineZoomContainer.post {
+            if (!isFinishing && !isDestroyed && ::offlineZoomController.isInitialized && offlineZoomController.isActive) {
+                offlineZoomController.refreshFillScale()
+            }
+        }
     }
 
     override fun onStart() {
@@ -539,6 +741,12 @@ class OfflinePlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        if (::landscapeGestureController.isInitialized) {
+            landscapeGestureController.release()
+        }
+        if (::offlineZoomController.isInitialized) {
+            offlineZoomController.deactivate(resetZoom = false)
+        }
         releasePlayer()
         super.onDestroy()
     }

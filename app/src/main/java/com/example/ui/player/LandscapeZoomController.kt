@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
 class LandscapeZoomController(
     private val binding: LayoutLandscapeZoomHudBinding,
     private val onApplyZoomToWeb: (scale: Float, panNormX: Float, panNormY: Float, animated: Boolean) -> Unit,
-    private val onQueryFillScale: (callback: (Float) -> Unit) -> Unit
+    private val onQueryFillScale: (callback: (Float) -> Unit) -> Unit,
+    private val onZoomStateChanged: ((scale: Float, isZoomedOrFilled: Boolean) -> Unit)? = null
 ) {
 
     var isActive: Boolean = false
@@ -126,6 +127,13 @@ class LandscapeZoomController(
                 updateButtonsUi()
             }
         }
+    }
+
+    fun toggleOriginalAndFill(): Boolean {
+        if (!isActive || isHudSuppressed) return false
+        val target = if (scale > 1.03f) MIN_SCALE else cachedFillScale
+        setZoom(target, 0f, 0f, animated = true, showBadge = true)
+        return target > 1.03f
     }
 
     fun onSurfaceTouched() = Unit
@@ -244,6 +252,7 @@ class LandscapeZoomController(
             isFillMatch -> ctx.getString(R.string.zoom_label_fill)
             else -> String.format(Locale.US, "%.1f×", scale)
         }
+        onZoomStateChanged?.invoke(scale, !atMin)
     }
 
     private fun showZoomBadge() {

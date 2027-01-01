@@ -65,6 +65,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     private var mode = GestureMode.NONE
     private var downX = 0f
     private var downY = 0f
+    private var seekAnchorX = 0f
     private var lastPanX = 0f
     private var lastPanY = 0f
     private var lastGestureY = 0f
@@ -244,8 +245,8 @@ class ZoomableFrameLayout @JvmOverloads constructor(
 
                 // Exclude top chrome bar and bottom YouTube time slider + 48dp scrubber hitbox
                 val videoPlayerBandBottom = (w * 0.5625f).coerceAtMost(h * 0.55f)
-                val safePortraitBand = (w * 0.05f)..(videoPlayerBandBottom * 0.64f)
-                val inSafeLandscapeBand = downY in (h * 0.14f)..(h * 0.66f)
+                val safePortraitBand = (w * 0.05f)..(videoPlayerBandBottom * 0.58f)
+                val inSafeLandscapeBand = downY in (h * 0.14f)..(h * 0.60f)
 
                 if (portraitMinimizeEnabled) {
                     if (downY in safePortraitBand && dy > touchSlop * 1.35f && dy > abs(dx) * 1.35f) {
@@ -285,7 +286,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                     }
                 }
 
-                if (panUnlocked && downY in (h * 0.12f)..(h * 0.66f)) {
+                if (panUnlocked && downY in (h * 0.12f)..(h * 0.60f)) {
                     mode = GestureMode.PAN
                     lastPanX = ev.x
                     lastPanY = ev.y
@@ -299,15 +300,20 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                 } else {
                     downY in safePortraitBand
                 }
+                val edgeGuardPx = (16f * resources.displayMetrics.density).coerceAtMost(w * 0.06f)
+                val awayFromEdges = downX in edgeGuardPx..(w - edgeGuardPx)
+                val seekSlop = touchSlop * 1.4f
                 if (seekGestureEnabled &&
                     !panUnlocked &&
                     inSeekVerticalBand &&
-                    abs(dx) > touchSlop * 1.4f &&
+                    awayFromEdges &&
+                    abs(dx) > seekSlop &&
                     abs(dx) > abs(dy) * 1.5f
                 ) {
                     mode = GestureMode.HORIZONTAL_SEEK
+                    seekAnchorX = if (dx >= 0f) downX + seekSlop else downX - seekSlop
                     listener?.onSeekGestureStart()
-                    listener?.onSeekGestureDelta(dx / w)
+                    listener?.onSeekGestureDelta((ev.x - seekAnchorX) / w)
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
@@ -373,7 +379,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                             }
                         }
                         GestureMode.HORIZONTAL_SEEK -> {
-                            val totalDxNorm = (event.x - downX) / w
+                            val totalDxNorm = (event.x - seekAnchorX) / w
                             listener?.onSeekGestureDelta(totalDxNorm)
                         }
                         GestureMode.PAN -> {
