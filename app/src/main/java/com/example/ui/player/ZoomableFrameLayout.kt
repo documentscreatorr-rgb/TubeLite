@@ -73,6 +73,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     private var lastFocusY = 0f
     private var hadMultiPointer = false
     private var childScrubberTouchActive = false
+    private var childRequestedDisallow = false
     private var velocityTracker: VelocityTracker? = null
 
     fun setChildScrubberTouchActive(active: Boolean) {
@@ -80,6 +81,17 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         if (active && mode != GestureMode.PINCH && mode != GestureMode.NONE) {
             finalizeInterruptedMode()
             recycleVelocityTracker()
+        }
+    }
+
+    private fun isDownInGestureBand(): Boolean {
+        val w = width.coerceAtLeast(1).toFloat()
+        val h = height.coerceAtLeast(1).toFloat()
+        return if (landscapeGesturesEnabled) {
+            downY in (h * 0.14f)..(h * 0.58f)
+        } else {
+            val videoPlayerBandBottom = (w * 0.5625f).coerceAtMost(h * 0.55f)
+            downY in (w * 0.05f)..(videoPlayerBandBottom * 0.56f)
         }
     }
 
@@ -139,8 +151,10 @@ class ZoomableFrameLayout @JvmOverloads constructor(
     }
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        childRequestedDisallow = disallowIntercept
         if (disallowIntercept &&
             !childScrubberTouchActive &&
+            isDownInGestureBand() &&
             (zoomEnabled || landscapeGesturesEnabled || portraitMinimizeEnabled || seekGestureEnabled)
         ) {
             return
@@ -171,11 +185,15 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             hadMultiPointer = false
             childScrubberTouchActive = false
+            childRequestedDisallow = false
         } else if (ev.pointerCount > 1 || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             hadMultiPointer = true
         }
         val canNotifyTap = zoomEnabled || landscapeGesturesEnabled
-        if (canNotifyTap && !hadMultiPointer && !childScrubberTouchActive && ev.actionMasked == MotionEvent.ACTION_UP && mode == GestureMode.NONE) {
+        if (canNotifyTap && !hadMultiPointer && !childScrubberTouchActive &&
+            !(childRequestedDisallow && !isDownInGestureBand()) &&
+            ev.actionMasked == MotionEvent.ACTION_UP && mode == GestureMode.NONE
+        ) {
             val dist = hypot((ev.x - downX).toDouble(), (ev.y - downY).toDouble())
             val tapSlop = maxOf(touchSlop, (16f * resources.displayMetrics.density).toInt())
             if (dist <= tapSlop) {
@@ -185,6 +203,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         val res = super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             childScrubberTouchActive = false
+            childRequestedDisallow = false
         }
         return res
     }
@@ -197,7 +216,18 @@ class ZoomableFrameLayout @JvmOverloads constructor(
             return false
         }
 
-        if (childScrubberTouchActive && ev.pointerCount == 1) {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            mode = GestureMode.NONE
+            childScrubberTouchActive = false
+            childRequestedDisallow = false
+            downX = ev.x
+            downY = ev.y
+            lastPanX = ev.x
+            lastPanY = ev.y
+            lastGestureY = ev.y
+        }
+
+        if ((childScrubberTouchActive || (childRequestedDisallow && !isDownInGestureBand())) && ev.pointerCount == 1) {
             finalizeInterruptedMode()
             recycleVelocityTracker()
             return false
@@ -221,13 +251,6 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                 if (zoomEnabled) {
                     scaleDetector.onTouchEvent(ev)
                 }
-                mode = GestureMode.NONE
-                childScrubberTouchActive = false
-                downX = ev.x
-                downY = ev.y
-                lastPanX = ev.x
-                lastPanY = ev.y
-                lastGestureY = ev.y
                 recycleVelocityTracker()
                 if (portraitMinimizeEnabled) {
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
@@ -245,8 +268,8 @@ class ZoomableFrameLayout @JvmOverloads constructor(
 
                 // Exclude top chrome bar and bottom YouTube time slider + 48dp scrubber hitbox
                 val videoPlayerBandBottom = (w * 0.5625f).coerceAtMost(h * 0.55f)
-                val safePortraitBand = (w * 0.05f)..(videoPlayerBandBottom * 0.58f)
-                val inSafeLandscapeBand = downY in (h * 0.14f)..(h * 0.60f)
+                val safePortraitBand = (w * 0.05f)..(videoPlayerBandBottom * 0.56f)
+                val inSafeLandscapeBand = downY in (h * 0.14f)..(h * 0.58f)
 
                 if (portraitMinimizeEnabled) {
                     if (downY in safePortraitBand && dy > touchSlop * 1.35f && dy > abs(dx) * 1.35f) {
@@ -302,7 +325,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
                 }
                 val edgeGuardPx = (16f * resources.displayMetrics.density).coerceAtMost(w * 0.06f)
                 val awayFromEdges = downX in edgeGuardPx..(w - edgeGuardPx)
-                val seekSlop = touchSlop * 1.4f
+                val seekSlop = touchSlop * 1.6f
                 if (seekGestureEnabled &&
                     !panUnlocked &&
                     inSeekVerticalBand &&

@@ -62,8 +62,10 @@ import com.example.adblock.AdBlockEngine
 import com.example.data.repository.AppSettings
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.LibraryTab
+import com.example.data.repository.NotInterestedProfile
 import com.example.databinding.ActivityMainBinding
 import com.example.download.VideoDownloadService
+import com.example.ui.card.CardActionBottomSheet
 import com.example.ui.download.DownloadQualityBottomSheet
 import com.example.ui.library.LibraryFragment
 import com.example.ui.player.LandscapeGestureController
@@ -93,7 +95,8 @@ class MainActivity :
     LibraryFragment.Host,
     SubscriptionsFragment.Host,
     SettingsBottomSheet.Host,
-    DownloadQualityBottomSheet.Host {
+    DownloadQualityBottomSheet.Host,
+    CardActionBottomSheet.Host {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var repository: LibraryRepository
@@ -147,6 +150,7 @@ class MainActivity :
     private var pendingExplicitResumeSec: Int = 0
     private var lastBackPressedAt: Long = 0L
     private var subscribedChannelKeys: List<String> = emptyList()
+    private var notInterestedProfile: NotInterestedProfile = NotInterestedProfile()
     private lateinit var searchSuggestionAdapter: SearchSuggestionAdapter
     private var searchFetchJob: Job? = null
     private var liveSuggestions: List<String> = emptyList()
@@ -727,6 +731,7 @@ class MainActivity :
         )
         safeEvalJs(script)
         syncSubscriptionsToWebView()
+        syncNotInterestedProfileToWebView()
         if (isWatchActive()) {
             safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(true))
         }
@@ -738,10 +743,15 @@ class MainActivity :
     private fun syncSettingsToWebView() {
         safeEvalJs(adBlockEngine.buildSyncSettingsScript(repository.appSettings.value))
         syncSubscriptionsToWebView()
+        syncNotInterestedProfileToWebView()
     }
 
     private fun syncSubscriptionsToWebView() {
         safeEvalJs(adBlockEngine.buildSyncSubscriptionsScript(subscribedChannelKeys))
+    }
+
+    private fun syncNotInterestedProfileToWebView() {
+        safeEvalJs(adBlockEngine.buildSyncNotInterestedProfileScript(notInterestedProfile))
     }
 
     private fun applyZoomToCustomView(
@@ -1008,6 +1018,7 @@ class MainActivity :
             userAgent = MOBILE_CHROME_USER_AGENT,
             isDarkMode = { isDarkModeActive() },
             subscribedKeysProvider = { subscribedChannelKeys },
+            notInterestedProfileProvider = { notInterestedProfile },
             host = this
         )
         watchMiniPlayerController.setup()
@@ -1360,6 +1371,15 @@ class MainActivity :
             repository.subscriptionsFlow.collectLatest { channels ->
                 subscribedChannelKeys = channels.map { it.channelKey }
                 syncSubscriptionsToWebView()
+            }
+        }
+        lifecycleScope.launch {
+            repository.notInterestedProfileFlow.collectLatest { profile ->
+                notInterestedProfile = profile
+                syncNotInterestedProfileToWebView()
+                if (::watchMiniPlayerController.isInitialized) {
+                    watchMiniPlayerController.syncNotInterestedProfile()
+                }
             }
         }
         lifecycleScope.launch {
@@ -2555,6 +2575,107 @@ class MainActivity :
         }
     }
 
+    override fun onNotInterestedRequested(
+        url: String,
+        title: String,
+        channelName: String,
+        channelUrl: String
+    ) {
+        val snapshot = repository.markNotInterested(url, title, channelName, channelUrl)
+        syncNotInterestedProfileToWebView()
+        if (::watchMiniPlayerController.isInitialized) {
+            watchMiniPlayerController.syncNotInterestedProfile()
+        }
+        val snackbar = Snackbar.make(
+            binding.rootContainer,
+            getString(R.string.msg_not_interested_removed),
+            Snackbar.LENGTH_LONG
+        )
+        if (binding.bottomNavigation.isVisible && !isWatchExpanded()) {
+            snackbar.setAnchorView(binding.bottomNavigation)
+        }
+        if (snapshot != null) {
+            snackbar.setAction(R.string.action_undo) {
+                repository.restoreNotInterestedSnapshot(snapshot)
+                val restored = repository.notInterestedProfileFlow.value
+                safeEvalJs(adBlockEngine.buildRestoreNotInterestedCardScript(snapshot.videoId, restored))
+                if (::watchMiniPlayerController.isInitialized) {
+                    watchMiniPlayerController.restoreNotInterestedCard(snapshot.videoId)
+                }
+            }
+        }
+        snackbar.show()
+    }
+
+    override fun onOpenCardMenuRequested(
+        url: String,
+        title: String,
+        channelName: String,
+        channelUrl: String
+    ) {
+        showCardActionSheet(url, title, channelName, channelUrl)
+    }
+
+    private fun showCardActionSheet(
+        url: String,
+        title: String,
+        channelName: String,
+        channelUrl: String
+    ) {
+        val normalized = YoutubeUrlHelper.normalizeToMobileUrl(url)
+        if (!YoutubeUrlHelper.isWatchableVideoUrl(normalized)) {
+            showSnackbar(getString(R.string.msg_no_active_video))
+            return
+        }
+        val existing = supportFragmentManager.findFragmentByTag(CardActionBottomSheet.TAG)
+        if (existing == null && !isFinishing && !isDestroyed) {
+            CardActionBottomSheet.newInstance(
+                url = normalized,
+                title = title,
+                channelName = channelName,
+                channelUrl = channelUrl
+            ).show(supportFragmentManager, CardActionBottomSheet.TAG)
+        }
+    }
+
+    // --- CardActionBottomSheet.Host ---
+
+    override fun onCardDownloadRequested(url: String, title: String, channelName: String) {
+        showDownloadQualitySheet(url, title, channelName)
+    }
+
+    override fun onCardPlayRequested(url: String) {
+        val normalized = YoutubeUrlHelper.normalizeToMobileUrl(url)
+        val route = YoutubeUrlHelper.detectRoute(normalized)
+        if (route == AppRoute.SHORTS) {
+            if (isWatchActive()) {
+                watchMiniPlayerController.close(animate = false)
+            }
+            showWebViewContent(animate = false)
+            syncBottomNavWithUrl(normalized)
+            navigateUrlSmoothly(normalized)
+        } else {
+            onOpenVideoRequested(normalized)
+        }
+    }
+
+    override fun onCardWatchLaterRequested(url: String, title: String, channelName: String) {
+        onSaveRequested(url, title, channelName)
+    }
+
+    override fun onCardShareRequested(url: String, title: String) {
+        shareLink(url, title)
+    }
+
+    override fun onCardNotInterestedRequested(
+        url: String,
+        title: String,
+        channelName: String,
+        channelUrl: String
+    ) {
+        onNotInterestedRequested(url, title, channelName, channelUrl)
+    }
+
     // --- WatchMiniPlayerController.Host ---
 
     override fun onWatchStateChanged(state: WatchPlayerState, videoUrl: String, isPlaying: Boolean) {
@@ -2618,6 +2739,24 @@ class MainActivity :
 
     override fun onWatchSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) {
         onSubscribeRequested(channelName, channelUrl, avatarUrl)
+    }
+
+    override fun onWatchNotInterestedRequested(
+        url: String,
+        title: String,
+        channelName: String,
+        channelUrl: String
+    ) {
+        onNotInterestedRequested(url, title, channelName, channelUrl)
+    }
+
+    override fun onWatchOpenCardMenuRequested(
+        url: String,
+        title: String,
+        channelName: String,
+        channelUrl: String
+    ) {
+        showCardActionSheet(url, title, channelName, channelUrl)
     }
 
     override fun onWatchAdSkipped() {

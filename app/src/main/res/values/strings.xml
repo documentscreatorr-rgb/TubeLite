@@ -302,4 +302,18 @@
     <string name="speed_label_format">%1$s×</string>
     <string name="double_tap_seek_back">-10s</string>
     <string name="double_tap_seek_forward">+10s</string>
+
+    <!-- Not Interested Feed Filtering -->
+    <string name="msg_not_interested_removed">Removed • You\'ll see fewer videos like this</string>
+    <string name="action_undo">Undo</string>
+
+    <!-- External Card Action Drawer -->
+    <string name="card_menu_download_title">Download offline</string>
+    <string name="card_menu_download_subtitle">Save video for offline playback without opening</string>
+    <string name="card_menu_play_title">Play video</string>
+    <string name="card_menu_watch_later_add">Save to Watch Later</string>
+    <string name="card_menu_watch_later_remove">Remove from Watch Later</string>
+    <string name="card_menu_share_title">Share video link</string>
+    <string name="card_menu_not_interested_title">Not interested</string>
+    <string name="card_menu_not_interested_subtitle">Hide this video and show fewer like it</string>
 </resources>

@@ -428,4 +428,81 @@ class AdBlockEngineTest {
         assertFalse(watchScript.contains("attributeFilter: ['childList'") )
         assertTrue(watchScript.contains("attributeFilter: ['opened', 'open', 'hidden', 'aria-hidden', 'aria-expanded', 'visibility']"))
     }
+
+    @Test
+    fun `browse and search scripts inject Not Interested into 3-dot card menus and filter dismissed or similar videos`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val browseScript = engine.buildInjectionScript(
+            isDarkTheme = false,
+            settings = AppSettings(),
+            isWatchWebView = false
+        )
+
+        assertTrue(browseScript.contains("tubelite-menu-not-interested-item"))
+        assertTrue(browseScript.contains("hasNativeNotInterestedRow"))
+        assertTrue(browseScript.contains("isVideoSettingsSheet"))
+        assertTrue(browseScript.contains("captureOverflowCardContextIfApplicable"))
+        assertTrue(browseScript.contains("applyNotInterestedFeedFilter"))
+        assertTrue(browseScript.contains("window.TubeLiteBridge.requestNotInterested"))
+        assertTrue(browseScript.contains("[data-tl-not-interested=\"true\"]"))
+
+        val profile = com.example.data.repository.NotInterestedProfile(
+            videoIds = listOf("dQw4w9WgXcQ"),
+            channelWeights = mapOf("/@example" to 2),
+            topicWeights = mapOf("prank" to 2, "clickbait" to 1)
+        )
+        val syncScript = engine.buildSyncNotInterestedProfileScript(profile)
+        val restoreScript = engine.buildRestoreNotInterestedCardScript("dQw4w9WgXcQ", com.example.data.repository.NotInterestedProfile())
+
+        assertTrue(syncScript.contains("dQw4w9WgXcQ"))
+        assertTrue(syncScript.contains("__tubeliteApplyNotInterestedFilter"))
+        assertTrue(restoreScript.contains("removeAttribute('data-tl-not-interested')"))
+    }
+
+    @Test
+    fun `shorts tap intent captures paused state on pointerdown and ignores overlay textContent`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        assertTrue(watchScript.contains("pendingPlayerTapIntent"))
+        assertTrue(watchScript.contains("capturePlayerTapIntent"))
+        val shortsFnStart = watchScript.indexOf("function isShortsVideoTapSurface(target, path)")
+        val shortsFnEnd = watchScript.indexOf("function findInPathOrClosest", shortsFnStart)
+        val shortsFn = watchScript.substring(shortsFnStart, shortsFnEnd)
+        assertFalse(shortsFn.contains("btn.textContent || ''"))
+        assertTrue(watchScript.contains("reel-player-overlay-view-model"))
+        assertTrue(watchScript.contains("__tlOrigMediaPlay.call(cur.video)"))
+    }
+
+    @Test
+    fun `scrubber touch lock throttles heavy work and resumes cleanly on release`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        assertTrue(watchScript.contains("scrubberTouchActive || root.hasAttribute('data-tubelite-native-scrub')"))
+        assertTrue(watchScript.contains("scheduleCleanSeekResume(110)"))
+        assertTrue(watchScript.contains("yt-player-controls-overlay"))
+    }
+
+    @Test
+    fun `card 3-dot overflow intercepts into native requestOpenCardMenu drawer with offline download`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val browseScript = engine.buildInjectionScript(
+            isDarkTheme = false,
+            settings = AppSettings(),
+            isWatchWebView = false
+        )
+
+        assertTrue(browseScript.contains("window.TubeLiteBridge.requestOpenCardMenu"))
+        assertTrue(browseScript.contains("closeOpenBottomSheet()"))
+        assertTrue(browseScript.contains("isCardMenu && bridgeHasCardMenu"))
+    }
 }

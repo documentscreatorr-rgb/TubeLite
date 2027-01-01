@@ -1185,4 +1185,191 @@ class ExampleRobolectricTest {
 
         app.downloadManager.cancelDownload("retryTest999")
     }
+
+    @Test
+    fun `not interested profile records video, channel, and topic signals and supports undo`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as TubeLiteApp
+
+        val snapshot = app.repository.markNotInterested(
+            url = "https://m.youtube.com/watch?v=notIntTest1",
+            title = "Best Fake Prank Video 2026 in Hindi",
+            channelName = "Clickbait Studio",
+            channelUrl = "https://m.youtube.com/@clickbaitstudio"
+        )!!
+
+        val updated = app.repository.notInterestedProfileFlow.value
+        assertTrue(updated.videoIds.contains("notIntTest1"))
+        assertEquals(1, updated.channelWeights["/@clickbaitstudio"])
+        assertEquals(1, updated.topicWeights["fake"])
+        assertEquals(1, updated.topicWeights["prank"])
+        assertFalse(updated.topicWeights.containsKey("best"))
+        assertFalse(updated.topicWeights.containsKey("video"))
+
+        // Undo reverts profile back to previous state
+        app.repository.restoreNotInterestedSnapshot(snapshot)
+        val reverted = app.repository.notInterestedProfileFlow.value
+        assertFalse(reverted.videoIds.contains("notIntTest1"))
+        assertFalse(reverted.channelWeights.containsKey("/@clickbaitstudio"))
+    }
+
+    @Test
+    fun `web bridge forwards not interested selection to listener on main looper`() {
+        var receivedUrl = ""
+        var receivedTitle = ""
+        var receivedChannel = ""
+        var receivedChannelUrl = ""
+        val bridge = com.example.web.WebBridge(object : com.example.web.WebBridge.BridgeListener {
+            override fun onPlaybackStateChanged(isPlaying: Boolean) = Unit
+            override fun onVideoMetaUpdated(url: String, title: String, channelName: String) = Unit
+            override fun onRouteChanged(url: String) = Unit
+            override fun onSwipeRefreshAllowedChanged(allowed: Boolean) = Unit
+            override fun onAdSkipped() = Unit
+            override fun onShareRequested(url: String, title: String) = Unit
+            override fun onDownloadRequested(url: String, title: String, channelName: String) = Unit
+            override fun onSaveRequested(url: String, title: String, channelName: String) = Unit
+            override fun onSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) = Unit
+            override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) = Unit
+            override fun onNotInterestedRequested(
+                url: String,
+                title: String,
+                channelName: String,
+                channelUrl: String
+            ) {
+                receivedUrl = url
+                receivedTitle = title
+                receivedChannel = channelName
+                receivedChannelUrl = channelUrl
+            }
+        })
+
+        bridge.requestNotInterested(
+            "https://m.youtube.com/watch?v=bridgeVid99",
+            "Gaming Highlights",
+            "Gamer Channel",
+            "https://m.youtube.com/@gamer"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals("https://m.youtube.com/watch?v=bridgeVid99", receivedUrl)
+        assertEquals("Gaming Highlights", receivedTitle)
+        assertEquals("Gamer Channel", receivedChannel)
+        assertEquals("https://m.youtube.com/@gamer", receivedChannelUrl)
+    }
+
+    @Test
+    fun `offline player builds PiP params with controls when playing`() {
+        val offlineController = Robolectric.buildActivity(
+            com.example.ui.player.OfflinePlayerActivity::class.java,
+            com.example.ui.player.OfflinePlayerActivity.createIntent(
+                ApplicationProvider.getApplicationContext(),
+                "pip_params_test"
+            )
+        ).setup()
+        val activity = offlineController.get()
+
+        val params = activity.buildOfflinePipParams()
+        assertTrue(params != null)
+        assertFalse(activity.shouldAutoEnterOfflinePip())
+
+        offlineController.pause().stop().destroy()
+    }
+
+    @Test
+    fun `zoomable layout honors child requestDisallowInterceptTouchEvent in bottom slider zone`() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = ZoomableFrameLayout(activity).apply {
+            zoomEnabled = true
+            landscapeGesturesEnabled = true
+            seekGestureEnabled = true
+        }
+        val child = FrameLayout(activity)
+        container.addView(child, FrameLayout.LayoutParams(1000, 500))
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY)
+        )
+        container.layout(0, 0, 1000, 500)
+
+        var seekStarts = 0
+        container.listener = object : ZoomableFrameLayout.Listener {
+            override fun onZoomSurfaceTouched() = Unit
+            override fun onPinchScale(scaleFactor: Float) = Unit
+            override fun onPanBy(deltaNormX: Float, deltaNormY: Float) = Unit
+            override fun onGestureEnd() = Unit
+            override fun onSeekGestureStart() { seekStarts++ }
+        }
+
+        // Touch in bottom slider zone (y = 440 out of 500) then child disallows intercept
+        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 300f, 440f, 0)
+        container.dispatchTouchEvent(down)
+        container.requestDisallowInterceptTouchEvent(true)
+
+        val move = MotionEvent.obtain(0L, 16L, MotionEvent.ACTION_MOVE, 600f, 440f, 0)
+        val intercepted = container.onInterceptTouchEvent(move)
+        assertFalse("Bottom slider zone must yield to child when child requests disallow", intercepted)
+        assertEquals(0, seekStarts)
+        down.recycle()
+        move.recycle()
+    }
+
+    @Test
+    fun `web bridge and CardActionBottomSheet expose download and card actions without opening video`() {
+        var menuUrl = ""
+        var menuTitle = ""
+        val bridge = com.example.web.WebBridge(object : com.example.web.WebBridge.BridgeListener {
+            override fun onPlaybackStateChanged(isPlaying: Boolean) = Unit
+            override fun onVideoMetaUpdated(url: String, title: String, channelName: String) = Unit
+            override fun onRouteChanged(url: String) = Unit
+            override fun onSwipeRefreshAllowedChanged(allowed: Boolean) = Unit
+            override fun onAdSkipped() = Unit
+            override fun onShareRequested(url: String, title: String) = Unit
+            override fun onDownloadRequested(url: String, title: String, channelName: String) = Unit
+            override fun onSaveRequested(url: String, title: String, channelName: String) = Unit
+            override fun onSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) = Unit
+            override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) = Unit
+            override fun onOpenCardMenuRequested(
+                url: String,
+                title: String,
+                channelName: String,
+                channelUrl: String
+            ) {
+                menuUrl = url
+                menuTitle = title
+            }
+        })
+
+        bridge.requestOpenCardMenu(
+            "https://m.youtube.com/watch?v=cardMenu123",
+            "Card Drawer Video",
+            "Creator Channel",
+            "https://m.youtube.com/@creator"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("https://m.youtube.com/watch?v=cardMenu123", menuUrl)
+        assertEquals("Card Drawer Video", menuTitle)
+
+        val mainController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainActivity = mainController.get()
+        val sheet = com.example.ui.card.CardActionBottomSheet.newInstance(
+            url = "https://m.youtube.com/watch?v=cardMenu123",
+            title = "Card Drawer Video",
+            channelName = "Creator Channel",
+            channelUrl = "https://m.youtube.com/@creator"
+        )
+        sheet.show(mainActivity.supportFragmentManager, com.example.ui.card.CardActionBottomSheet.TAG)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val rootView = sheet.requireView()
+        assertTrue(rootView.findViewById<View>(R.id.rowCardDownload).isVisible)
+        rootView.findViewById<View>(R.id.rowCardDownload).performClick()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(
+            mainActivity.supportFragmentManager.findFragmentByTag(
+                com.example.ui.download.DownloadQualityBottomSheet.TAG
+            ) != null
+        )
+        mainController.pause().stop().destroy()
+    }
 }

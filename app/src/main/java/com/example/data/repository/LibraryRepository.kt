@@ -33,6 +33,69 @@ enum class ThemePreference(val value: Int, val nightMode: Int) {
     }
 }
 
+data class NotInterestedProfile(
+    val videoIds: List<String> = emptyList(),
+    val channelWeights: Map<String, Int> = emptyMap(),
+    val topicWeights: Map<String, Int> = emptyMap()
+) {
+    fun toJsonString(): String {
+        val sb = StringBuilder(256)
+        sb.append("{\"videoIds\":[")
+        videoIds.forEachIndexed { idx, id ->
+            if (idx > 0) sb.append(',')
+            sb.append(escapeJson(id))
+        }
+        sb.append("],\"channels\":{")
+        var first = true
+        channelWeights.forEach { (k, v) ->
+            if (!first) sb.append(',')
+            first = false
+            sb.append(escapeJson(k)).append(':').append(v)
+        }
+        sb.append("},\"topics\":{")
+        first = true
+        topicWeights.forEach { (k, v) ->
+            if (!first) sb.append(',')
+            first = false
+            sb.append(escapeJson(k)).append(':').append(v)
+        }
+        sb.append("}}")
+        return sb.toString()
+    }
+
+    companion object {
+        fun escapeJson(value: String): String {
+            val sb = StringBuilder(value.length + 4)
+            sb.append('"')
+            for (ch in value) {
+                when (ch) {
+                    '"' -> sb.append("\\\"")
+                    '\\' -> sb.append("\\\\")
+                    '\b' -> sb.append("\\b")
+                    '\u000C' -> sb.append("\\f")
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    '\t' -> sb.append("\\t")
+                    else -> {
+                        if (ch.code < 0x20) {
+                            sb.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                        } else {
+                            sb.append(ch)
+                        }
+                    }
+                }
+            }
+            sb.append('"')
+            return sb.toString()
+        }
+    }
+}
+
+data class NotInterestedUndoSnapshot(
+    val videoId: String,
+    val previousProfile: NotInterestedProfile
+)
+
 class LibraryRepository(
     context: Context,
     private val videoDao: VideoDao,
@@ -55,6 +118,9 @@ class LibraryRepository(
 
     private val _searchHistory = MutableStateFlow(loadSearchHistory())
     val searchHistoryFlow: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
+    private val _notInterestedProfile = MutableStateFlow(loadNotInterestedProfile())
+    val notInterestedProfileFlow: StateFlow<NotInterestedProfile> = _notInterestedProfile.asStateFlow()
 
     // Convenience accessors synced with appSettings
     val adBlockEnabled: Flow<Boolean> = _appSettings.map { it.adBlockEnabled }
@@ -306,6 +372,11 @@ class LibraryRepository(
             durationSec = safeDuration,
             updatedAt = System.currentTimeMillis()
         )
+    }
+
+    suspend fun isWatchLater(url: String): Boolean {
+        val videoId = YoutubeUrlHelper.extractVideoId(url) ?: return false
+        return videoDao.getById(videoId)?.isWatchLater == true
     }
 
     suspend fun toggleWatchLater(url: String, title: String, channelName: String): Boolean {
@@ -587,7 +658,25 @@ class LibraryRepository(
         private const val KEY_PREFERRED_DOWNLOAD_QUALITY = "preferred_download_quality"
         private const val KEY_SEARCH_HISTORY = "local_search_history"
         private const val KEY_CHANNEL_ID_CACHE = "channel_id_cache_json"
+        private const val KEY_NOT_INTERESTED_PROFILE = "not_interested_profile_json"
         private const val MAX_SEARCH_HISTORY = 40
+        private const val MAX_NOT_INTERESTED_VIDEOS = 300
+        private const val MAX_NOT_INTERESTED_CHANNELS = 100
+        private const val MAX_NOT_INTERESTED_TOPICS = 140
+
+        private val TOPIC_STOP_WORDS = setOf(
+            "the", "and", "for", "with", "from", "this", "that", "your", "you", "are", "was",
+            "were", "have", "has", "had", "not", "but", "what", "when", "where", "how", "why",
+            "who", "all", "new", "best", "top", "full", "video", "videos", "official", "song",
+            "songs", "status", "shorts", "short", "live", "part", "episode", "vlog", "reel",
+            "reels", "viral", "trending", "watch", "subscribe", "channel", "hd", "4k", "1080p",
+            "720p", "2023", "2024", "2025", "2026", "2027", "hindi", "english", "urdu", "tamil",
+            "telugu", "reaction", "review", "explained", "update", "today", "latest", "super",
+            "mein", "main", "hai", "hain", "nahi", "nhi", "kya", "kaise", "karo", "kare",
+            "karna", "aur", "par", "liye", "wala", "wali", "wale", "bhi", "toh", "yeh", "woh",
+            "jab", "tab", "sab", "koi", "kuch", "dekho", "dekhna", "aaj", "kal", "abhi"
+        )
+        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
     }
 
     private fun loadSearchHistory(): List<String> {
@@ -651,5 +740,117 @@ class LibraryRepository(
         }.getOrDefault(org.json.JSONObject())
         obj.put(channelKey, channelId)
         prefs.edit().putString(KEY_CHANNEL_ID_CACHE, obj.toString()).apply()
+    }
+
+    private fun loadNotInterestedProfile(): NotInterestedProfile {
+        val raw = prefs.getString(KEY_NOT_INTERESTED_PROFILE, null) ?: return NotInterestedProfile()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val idsArr = obj.optJSONArray("videoIds")
+            val videoIds = ArrayList<String>(idsArr?.length() ?: 0)
+            if (idsArr != null) {
+                for (i in 0 until idsArr.length()) {
+                    val id = idsArr.optString(i).trim()
+                    if (id.isNotBlank()) videoIds.add(id)
+                }
+            }
+            val channels = LinkedHashMap<String, Int>()
+            obj.optJSONObject("channels")?.let { chObj ->
+                val keys = chObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    val v = chObj.optInt(k, 0)
+                    if (k.isNotBlank() && v > 0) channels[k] = v
+                }
+            }
+            val topics = LinkedHashMap<String, Int>()
+            obj.optJSONObject("topics")?.let { tpObj ->
+                val keys = tpObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    val v = tpObj.optInt(k, 0)
+                    if (k.isNotBlank() && v > 0) topics[k] = v
+                }
+            }
+            NotInterestedProfile(
+                videoIds = videoIds.take(MAX_NOT_INTERESTED_VIDEOS),
+                channelWeights = channels,
+                topicWeights = topics
+            )
+        }.getOrDefault(NotInterestedProfile())
+    }
+
+    private fun persistNotInterestedProfile(profile: NotInterestedProfile) {
+        prefs.edit().putString(KEY_NOT_INTERESTED_PROFILE, profile.toJsonString()).apply()
+        _notInterestedProfile.value = profile
+    }
+
+    fun extractTopicTokens(title: String): List<String> {
+        if (title.isBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+        TOKEN_REGEX.findAll(title.lowercase()).forEach { match ->
+            val token = match.value.trim()
+            if (token.length >= 3 &&
+                !token.all { it.isDigit() } &&
+                token !in TOPIC_STOP_WORDS
+            ) {
+                out.add(token)
+            }
+        }
+        return out.take(10)
+    }
+
+    fun markNotInterested(
+        url: String,
+        title: String,
+        channelName: String,
+        channelUrl: String
+    ): NotInterestedUndoSnapshot? {
+        val videoId = YoutubeUrlHelper.extractVideoId(url) ?: return null
+        val previous = _notInterestedProfile.value
+
+        val nextIds = ArrayList<String>(MAX_NOT_INTERESTED_VIDEOS)
+        nextIds.add(videoId)
+        previous.videoIds.forEach { existing ->
+            if (existing != videoId && nextIds.size < MAX_NOT_INTERESTED_VIDEOS) {
+                nextIds.add(existing)
+            }
+        }
+
+        val nextChannels = LinkedHashMap(previous.channelWeights)
+        val chKey = normalizeChannelKey(channelName, channelUrl)
+        val chNameNorm = channelName.trim().lowercase()
+        val canonicalChannel = chKey.ifBlank { if (chNameNorm.isNotBlank()) "name:$chNameNorm" else "" }
+        if (canonicalChannel.isNotBlank()) {
+            val prevCount = nextChannels.remove(canonicalChannel) ?: 0
+            nextChannels[canonicalChannel] = (prevCount + 1).coerceAtMost(20)
+            while (nextChannels.size > MAX_NOT_INTERESTED_CHANNELS) {
+                val oldestKey = nextChannels.keys.firstOrNull() ?: break
+                nextChannels.remove(oldestKey)
+            }
+        }
+
+        val nextTopics = LinkedHashMap(previous.topicWeights)
+        extractTopicTokens(title).forEach { tok ->
+            val prevWeight = nextTopics.remove(tok) ?: 0
+            nextTopics[tok] = (prevWeight + 1).coerceAtMost(20)
+            while (nextTopics.size > MAX_NOT_INTERESTED_TOPICS) {
+                val oldestKey = nextTopics.keys.firstOrNull() ?: break
+                nextTopics.remove(oldestKey)
+            }
+        }
+
+        persistNotInterestedProfile(
+            NotInterestedProfile(
+                videoIds = nextIds,
+                channelWeights = nextChannels,
+                topicWeights = nextTopics
+            )
+        )
+        return NotInterestedUndoSnapshot(videoId = videoId, previousProfile = previous)
+    }
+
+    fun restoreNotInterestedSnapshot(snapshot: NotInterestedUndoSnapshot) {
+        persistNotInterestedProfile(snapshot.previousProfile)
     }
 }

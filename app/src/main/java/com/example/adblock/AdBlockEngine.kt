@@ -3,6 +3,8 @@ package com.example.adblock
 import android.net.Uri
 import android.webkit.WebResourceResponse
 import com.example.data.repository.AppSettings
+import com.example.data.repository.NotInterestedProfile
+import org.json.JSONArray
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -1135,13 +1137,61 @@ class AdBlockEngine(
      * Subscribe button immediately reflects "Subscribed" / "Subscribe".
      */
     fun buildSyncSubscriptionsScript(subscribedKeys: Collection<String>): String {
-        val jsonArray = org.json.JSONArray(subscribedKeys).toString()
+        val jsonArray = JSONArray(subscribedKeys).toString()
         return """
         (function() {
           window.__tubeliteSubscribedKeys = $jsonArray;
           if (typeof window.__tubeliteSyncSubscribeButtons === 'function') {
             window.__tubeliteSyncSubscribeButtons();
           }
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Syncs the persisted Not Interested profile (disliked video IDs, channels, and topic tokens)
+     * into the active WebView and immediately re-filters visible Home/Search/Up Next cards.
+     */
+    fun buildSyncNotInterestedProfileScript(profile: NotInterestedProfile): String {
+        val json = profile.toJsonString()
+        return """
+        (function() {
+          try {
+            window.__tubeliteNotInterestedProfile = $json;
+            window.__tlNiProfileVersion = (window.__tlNiProfileVersion || 0) + 1;
+            if (typeof window.__tubeliteApplyNotInterestedFilter === 'function') {
+              window.__tubeliteApplyNotInterestedFilter();
+            }
+          } catch (_) {}
+        })();
+        """.trimIndent()
+    }
+
+    /**
+     * Restores a dismissed card when the user taps Undo and re-syncs the reverted profile.
+     */
+    fun buildRestoreNotInterestedCardScript(videoId: String, profile: NotInterestedProfile): String {
+        val safeId = NotInterestedProfile.escapeJson(videoId)
+        val json = profile.toJsonString()
+        return """
+        (function() {
+          try {
+            const targetId = $safeId;
+            window.__tubeliteNotInterestedProfile = $json;
+            window.__tlNiProfileVersion = (window.__tlNiProfileVersion || 0) + 1;
+            if (targetId) {
+              document.querySelectorAll('[data-tl-ni-vid]').forEach(el => {
+                if (el.getAttribute('data-tl-ni-vid') === targetId) {
+                  el.removeAttribute('data-tl-not-interested');
+                  el.removeAttribute('data-tl-ni-vid');
+                  el.style.removeProperty('display');
+                }
+              });
+            }
+            if (typeof window.__tubeliteApplyNotInterestedFilter === 'function') {
+              window.__tubeliteApplyNotInterestedFilter();
+            }
+          } catch (_) {}
         })();
         """.trimIndent()
     }
@@ -1947,6 +1997,9 @@ class AdBlockEngine(
               -webkit-backdrop-filter: none !important;
               backdrop-filter: none !important;
             }
+            [data-tl-not-interested="true"] {
+              display: none !important;
+            }
 
             /* TubeLite Blue YouTube Web & Player Accent Theme (blueish feed/pages/sheets, pure black video player) */
             :root,
@@ -2352,18 +2405,20 @@ class AdBlockEngine(
             if (isShortsRoute()) {
               const activeReel =
                 document.querySelector('ytm-reel-video-renderer[is-active]') ||
-                document.querySelector('ytm-reel-video-renderer[data-active="true"]');
+                document.querySelector('ytm-reel-video-renderer[data-active="true"]') ||
+                document.querySelector('.reel-video-in-sequence[is-active], .reel-video-in-sequence-new[is-active]') ||
+                document.querySelector('ytm-shorts-page ytm-reel-video-renderer');
               const activePlayer =
-                (activeReel && (activeReel.querySelector('#shorts-player, #movie_player, .html5-video-player') || activeReel)) ||
-                document.querySelector('#shorts-player');
+                (activeReel && (activeReel.querySelector('#shorts-player, ytm-shorts-player, #movie_player, .html5-video-player') || activeReel)) ||
+                document.querySelector('#shorts-player, ytm-shorts-player');
               let activeVideo = activeReel ? activeReel.querySelector('video') : null;
               if (!activeVideo) {
-                const videos = document.querySelectorAll('ytm-reel-video-renderer video, #shorts-player video, video');
+                const videos = document.querySelectorAll('ytm-reel-video-renderer video, ytm-shorts-page video, #shorts-player video, ytm-shorts-player video, video');
                 const midY = (window.innerHeight || 640) * 0.5;
                 let bestDist = Infinity;
                 for (let i = 0; i < videos.length; i++) {
                   const v = videos[i];
-                  if (!v || !v.isConnected) continue;
+                  if (!v || !v.isConnected || v.ended) continue;
                   const r = v.getBoundingClientRect();
                   if (r.width < 40 || r.height < 40) continue;
                   const cy = (r.top + r.bottom) * 0.5;
@@ -2581,9 +2636,213 @@ class AdBlockEngine(
             }
           }
 
+          const NI_CARD_SELECTOR = 'ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer, yt-lockup-view-model, ytm-video-card-renderer, ytm-grid-video-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model, shorts-lockup-view-model';
+          const NI_STOP_WORDS = {
+            the:1,and:1,for:1,with:1,from:1,this:1,that:1,your:1,you:1,are:1,was:1,were:1,
+            have:1,has:1,had:1,not:1,but:1,what:1,when:1,where:1,how:1,why:1,who:1,all:1,
+            new:1,best:1,top:1,full:1,video:1,videos:1,official:1,song:1,songs:1,status:1,
+            shorts:1,short:1,live:1,part:1,episode:1,vlog:1,reel:1,reels:1,viral:1,
+            trending:1,watch:1,subscribe:1,channel:1,hd:1,'4k':1,'1080p':1,'720p':1,
+            '2023':1,'2024':1,'2025':1,'2026':1,'2027':1,hindi:1,english:1,urdu:1,
+            tamil:1,telugu:1,reaction:1,review:1,explained:1,update:1,today:1,latest:1,
+            super:1,mein:1,main:1,hai:1,hain:1,nahi:1,nhi:1,kya:1,kaise:1,karo:1,kare:1,
+            karna:1,aur:1,par:1,liye:1,wala:1,wali:1,wale:1,bhi:1,toh:1,yeh:1,woh:1,jab:1,
+            tab:1,sab:1,koi:1,kuch:1,dekho:1,dekhna:1,aaj:1,kal:1,abhi:1
+          };
+
+          function tokenizeTopicText(rawText) {
+            if (!rawText) return [];
+            const low = String(rawText).toLowerCase();
+            let parts = null;
+            try {
+              parts = low.match(new RegExp('[\\p{L}\\p{N}]+', 'gu'));
+            } catch (_) {
+              parts = low.match(/[a-z0-9\u0900-\u097f]+/g);
+            }
+            if (!parts) return [];
+            const seen = Object.create(null);
+            const out = [];
+            for (let i = 0; i < parts.length; i++) {
+              const t = parts[i];
+              if (t.length < 3) continue;
+              if (/^\d+$/.test(t)) continue;
+              if (NI_STOP_WORDS[t]) continue;
+              if (!seen[t]) {
+                seen[t] = true;
+                out.push(t);
+              }
+            }
+            return out;
+          }
+
+          function extractVideoIdFromUrlOrCard(rawUrl, cardEl) {
+            if (rawUrl) {
+              try {
+                const u = new URL(rawUrl, location.origin);
+                const v = u.searchParams.get('v');
+                if (v && /^[A-Za-z0-9_-]{6,}$/.test(v)) return v;
+                const m = (u.pathname || '').match(/\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{6,})/);
+                if (m && m[1]) return m[1];
+              } catch (_) {}
+            }
+            if (cardEl && typeof cardEl.querySelector === 'function') {
+              const img = cardEl.querySelector('img[src*="/vi/"], img[src*="/vi_webp/"]');
+              const src = img ? (img.getAttribute('src') || '') : '';
+              const tm = src.match(/\/vi(?:_webp)?\/([A-Za-z0-9_-]{6,})\//);
+              if (tm && tm[1]) return tm[1];
+            }
+            return '';
+          }
+
+          function extractCardMetadata(card) {
+            if (!card || typeof card.querySelector !== 'function') return null;
+            const link = card.querySelector('a[href*="/watch?"], a[href*="/shorts/"], a[href*="/live/"]');
+            const rawHref = link ? (link.getAttribute('href') || '') : '';
+            const videoId = extractVideoIdFromUrlOrCard(rawHref, card);
+            const url = rawHref
+              ? (function() { try { return new URL(rawHref, location.origin).href; } catch (_) { return rawHref; } })()
+              : (videoId ? ('https://m.youtube.com/watch?v=' + videoId) : '');
+
+            let title = '';
+            const titleEl = card.querySelector(
+              'h3, h4, .media-item-headline, .compact-media-item-headline, #video-title, .yt-lockup-metadata-view-model__title, yt-formatted-string#video-title, .shortsLockupViewModelHostMetadataTitle span, .reel-item-endpoint .media-item-headline'
+            );
+            if (titleEl) {
+              title = (titleEl.textContent || titleEl.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+            }
+            if (!title && link) {
+              const linkAria = (link.getAttribute('aria-label') || '').trim();
+              const linkTxt = (link.textContent || '').replace(/\s+/g, ' ').trim();
+              title = linkAria || (linkTxt.length > 8 && !/^\d+:\d+$/.test(linkTxt) ? linkTxt : '');
+            }
+
+            let channelName = '';
+            let channelUrl = '';
+            const chLink = card.querySelector('a[href^="/@"], a[href*="/@"], a[href*="/channel/"], a[href*="/c/"], a[href*="/user/"]');
+            if (chLink) {
+              const chHref = chLink.getAttribute('href') || '';
+              try { channelUrl = new URL(chHref, location.origin).href; } catch (_) { channelUrl = chHref; }
+              channelName = (chLink.textContent || chLink.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+            }
+            if (!channelName) {
+              const metaNodes = card.querySelectorAll(
+                '.ytm-badge-and-byline-item-byline, ytm-badge-and-byline-renderer span, .compact-media-item-byline, .yt-content-metadata-view-model__metadata-text, ytm-channel-name, .subhead'
+              );
+              for (let i = 0; i < metaNodes.length; i++) {
+                const candidate = (metaNodes[i].textContent || '').replace(/\s+/g, ' ').trim();
+                if (!candidate || candidate === '•' || candidate.length < 2) continue;
+                if (/^\d[\d.,kmb\s]*(views?|watching|ago|subscribers?)?$/i.test(candidate)) continue;
+                if (/\b(views?|ago|watching)\b/i.test(candidate)) continue;
+                channelName = candidate;
+                break;
+              }
+            }
+
+            return {
+              card: card,
+              videoId: videoId,
+              url: url,
+              title: title,
+              channelName: channelName,
+              channelUrl: channelUrl
+            };
+          }
+
+          function normalizeChannelKeyJs(name, url) {
+            if (url) {
+              try {
+                const p = (new URL(url, location.origin).pathname || '').replace(/\/+$/, '').toLowerCase();
+                if (p.startsWith('/@') || p.startsWith('/channel/') || p.startsWith('/c/') || p.startsWith('/user/')) {
+                  return p;
+                }
+              } catch (_) {}
+            }
+            const slug = (name || '').trim().toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, '_').replace(/^_+|_+$/g, '');
+            return slug ? ('name:' + slug) : '';
+          }
+
+          function applyNotInterestedFeedFilter() {
+            const prof = window.__tubeliteNotInterestedProfile;
+            if (!prof) return;
+            const idsList = Array.isArray(prof.videoIds) ? prof.videoIds : [];
+            const channelsMap = prof.channels || {};
+            const topicsMap = prof.topics || {};
+            if (idsList.length === 0 && Object.keys(channelsMap).length === 0 && Object.keys(topicsMap).length === 0) {
+              return;
+            }
+            const ver = String(window.__tlNiProfileVersion || 1);
+            const idSet = Object.create(null);
+            for (let i = 0; i < idsList.length; i++) {
+              idSet[idsList[i]] = true;
+            }
+            const path = (location.pathname || '').toLowerCase();
+            const isSearchPage = path.startsWith('/results');
+            let searchQueryTokens = Object.create(null);
+            if (isSearchPage) {
+              try {
+                const sq = new URLSearchParams(location.search || '').get('search_query') || '';
+                tokenizeTopicText(sq).forEach(t => { searchQueryTokens[t] = true; });
+              } catch (_) {}
+            }
+
+            const cards = document.querySelectorAll(NI_CARD_SELECTOR);
+            for (let i = 0; i < cards.length; i++) {
+              const card = cards[i];
+              if (card.getAttribute('data-tl-not-interested') === 'true') continue;
+              if (card.getAttribute('data-tl-ni-sig') === ver) continue;
+              card.setAttribute('data-tl-ni-sig', ver);
+
+              const meta = extractCardMetadata(card);
+              if (!meta || (!meta.videoId && !meta.title)) continue;
+
+              let hideReason = '';
+              if (meta.videoId && idSet[meta.videoId]) {
+                hideReason = 'exact';
+              } else {
+                const chKey = normalizeChannelKeyJs(meta.channelName, meta.channelUrl);
+                const chNameFallback = meta.channelName ? ('name:' + meta.channelName.trim().toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, '_').replace(/^_+|_+$/g, '')) : '';
+                const chWeight = (chKey && channelsMap[chKey]) || (chNameFallback && channelsMap[chNameFallback]) || 0;
+
+                const titleTokens = tokenizeTopicText(meta.title);
+                let matchedCount = 0;
+                let matchedScore = 0;
+                for (let j = 0; j < titleTokens.length; j++) {
+                  const tok = titleTokens[j];
+                  if (isSearchPage && searchQueryTokens[tok]) continue;
+                  const w = topicsMap[tok] || 0;
+                  if (w > 0) {
+                    matchedCount++;
+                    matchedScore += w;
+                  }
+                }
+
+                if (isSearchPage) {
+                  if (chWeight >= 2 || (matchedCount >= 3 && matchedScore >= 3)) {
+                    hideReason = 'similar_search';
+                  }
+                } else {
+                  if ((matchedCount >= 2 && matchedScore >= 2) ||
+                      (chWeight >= 1 && matchedCount >= 1) ||
+                      chWeight >= 2) {
+                    hideReason = 'similar_feed';
+                  }
+                }
+              }
+
+              if (hideReason) {
+                card.setAttribute('data-tl-not-interested', 'true');
+                if (meta.videoId) card.setAttribute('data-tl-ni-vid', meta.videoId);
+                card.style.setProperty('display', 'none', 'important');
+              }
+            }
+          }
+          window.__tubeliteApplyNotInterestedFilter = applyNotInterestedFeedFilter;
+
           function scanFeedAds() {
             const adBlockOn = !!window.__tubeliteAdBlockEnabled;
             const hideShortsOn = !!(window.__tubeliteSettings && window.__tubeliteSettings.hideShorts);
+
+            applyNotInterestedFeedFilter();
             if (!adBlockOn && !hideShortsOn) return;
 
             if (adBlockOn) {
@@ -2692,7 +2951,8 @@ class AdBlockEngine(
               if (txt.includes('sign in to confirm') ||
                   txt.includes('sign in to youtube') ||
                   txt.includes('open in the youtube app') ||
-                  txt.includes('ad blockers are not allowed')) {
+                  txt.includes('ad blockers are not allowed') ||
+                  (Date.now() < lastNotInterestedSuppressSignInUntil && txt.includes('sign in'))) {
                 const closeBtn = dlg.querySelector('button[aria-label*="Close"], button[aria-label*="Dismiss"], button[aria-label*="Cancel"], .dialog-header button');
                 if (closeBtn) {
                   try { closeBtn.click(); } catch (_) {}
@@ -2717,6 +2977,8 @@ class AdBlockEngine(
           }
 
           let lastOverflowTapAt = 0;
+          let lastOverflowCardContext = null;
+          let lastNotInterestedSuppressSignInUntil = 0;
 
           function getWatchVideoMeta() {
             const titleEl = document.querySelector(
@@ -2999,7 +3261,7 @@ class AdBlockEngine(
             const items = rootEl.querySelectorAll('button, [role="menuitem"], [role="option"], ytm-menu-item, ytm-menu-service-item-renderer, ytm-menu-navigation-item-renderer, yt-list-item-view-model');
             for (let i = 0; i < items.length; i++) {
               const el = items[i];
-              if (el.id === 'tubelite-menu-download-item') continue;
+              if (el.id === 'tubelite-menu-download-item' || el.id === 'tubelite-menu-not-interested-item') continue;
               const txt = getCleanButtonText(el);
               if (txt === 'download' || txt === 'download video' || txt === 'डाउनलोड') {
                 if (isMenuElementVisible(el)) {
@@ -3008,6 +3270,47 @@ class AdBlockEngine(
               }
             }
             return false;
+          }
+
+          function isExactNotInterestedAction(label) {
+            if (!label || label.length > 48) return false;
+            return label === 'not interested' ||
+              label === 'not interested in this video' ||
+              label === 'नॉट इंटरेस्टेड' ||
+              label === 'रुचि नहीं है' ||
+              label.startsWith('not interested ');
+          }
+
+          function hasNativeNotInterestedRow(rootEl) {
+            if (!rootEl) return false;
+            const items = rootEl.querySelectorAll('button, [role="menuitem"], [role="option"], ytm-menu-item, ytm-menu-service-item-renderer, ytm-menu-navigation-item-renderer, yt-list-item-view-model');
+            for (let i = 0; i < items.length; i++) {
+              const el = items[i];
+              if (el.id === 'tubelite-menu-not-interested-item' || el.id === 'tubelite-menu-download-item') continue;
+              const txt = getCleanButtonText(el);
+              if (isExactNotInterestedAction(txt)) {
+                if (isMenuElementVisible(el)) {
+                  return true;
+                }
+              }
+            }
+            return false;
+          }
+
+          function isVideoSettingsSheet(rootEl) {
+            if (!rootEl) return false;
+            const txt = (rootEl.textContent || '').toLowerCase();
+            const hasSettingsTokens = txt.includes('playback speed') ||
+              txt.includes('quality') ||
+              txt.includes('sleep timer') ||
+              txt.includes('stable volume') ||
+              txt.includes('captions');
+            const hasCardTokens = txt.includes('save to watch later') ||
+              txt.includes('save to playlist') ||
+              txt.includes('add to queue') ||
+              txt.includes('share') ||
+              txt.includes('report');
+            return hasSettingsTokens && !hasCardTokens;
           }
 
           function createDownloadIconSvg() {
@@ -3026,6 +3329,102 @@ class AdBlockEngine(
             return svg;
           }
 
+          function createNotInterestedIconSvg() {
+            const SVG_NS = 'http://www.w3.org/2000/svg';
+            const svg = document.createElementNS(SVG_NS, 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('width', '24');
+            svg.setAttribute('height', '24');
+            svg.setAttribute('fill', 'currentColor');
+            svg.setAttribute('aria-hidden', 'true');
+            svg.style.flexShrink = '0';
+            svg.style.display = 'block';
+            const path = document.createElementNS(SVG_NS, 'path');
+            path.setAttribute('d', 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8 0-1.85.63-3.55 1.69-4.9L16.9 18.31C15.55 19.37 13.85 20 12 20zm6.31-3.1L7.1 5.69C8.45 4.63 10.15 4 12 4c4.42 0 8 3.58 8 8 0 1.85-.63 3.55-1.69 4.9z');
+            svg.appendChild(path);
+            return svg;
+          }
+
+          function createStyledSheetMenuButton(id, ariaLabel, labelText, iconSvg, textColor) {
+            // Trusted-Types-safe DOM creation (never assign innerHTML on m.youtube.com!).
+            const btn = document.createElement('button');
+            btn.id = id;
+            btn.type = 'button';
+            btn.setAttribute('role', 'menuitem');
+            btn.setAttribute('aria-label', ariaLabel);
+            btn.style.setProperty('display', 'flex', 'important');
+            btn.style.setProperty('flex-direction', 'row', 'important');
+            btn.style.setProperty('align-items', 'center', 'important');
+            btn.style.setProperty('gap', '16px', 'important');
+            btn.style.setProperty('width', '100%', 'important');
+            btn.style.setProperty('min-height', '48px', 'important');
+            btn.style.setProperty('padding', '12px 16px', 'important');
+            btn.style.setProperty('margin', '0', 'important');
+            btn.style.setProperty('border', 'none', 'important');
+            btn.style.setProperty('background', 'transparent', 'important');
+            btn.style.setProperty('color', textColor, 'important');
+            btn.style.setProperty('font-size', '16px', 'important');
+            btn.style.setProperty('font-weight', '400', 'important');
+            btn.style.setProperty('line-height', '22px', 'important');
+            btn.style.setProperty('text-align', 'left', 'important');
+            btn.style.setProperty('cursor', 'pointer', 'important');
+            btn.style.setProperty('box-sizing', 'border-box', 'important');
+            btn.style.setProperty('font-family', 'Roboto,Arial,sans-serif', 'important');
+            btn.style.setProperty('position', 'relative', 'important');
+            btn.style.setProperty('flex-shrink', '0', 'important');
+            btn.style.setProperty('z-index', '2147483647', 'important');
+            btn.style.setProperty('visibility', 'visible', 'important');
+            btn.style.setProperty('opacity', '1', 'important');
+            btn.style.setProperty('pointer-events', 'auto', 'important');
+
+            btn.appendChild(iconSvg);
+            const label = document.createElement('span');
+            label.textContent = labelText;
+            label.style.setProperty('flex', '1', 'important');
+            label.style.setProperty('color', 'inherit', 'important');
+            label.style.setProperty('pointer-events', 'none', 'important');
+            btn.appendChild(label);
+            return btn;
+          }
+
+          function handleNotInterestedSelection(ctx) {
+            if (!ctx) return;
+            lastNotInterestedSuppressSignInUntil = Date.now() + 2600;
+            try {
+              if (ctx.card && ctx.card.isConnected) {
+                ctx.card.setAttribute('data-tl-not-interested', 'true');
+                if (ctx.videoId) ctx.card.setAttribute('data-tl-ni-vid', ctx.videoId);
+                ctx.card.style.setProperty('display', 'none', 'important');
+              }
+              const prof = window.__tubeliteNotInterestedProfile || { videoIds: [], channels: {}, topics: {} };
+              if (!Array.isArray(prof.videoIds)) prof.videoIds = [];
+              if (!prof.channels) prof.channels = {};
+              if (!prof.topics) prof.topics = {};
+              if (ctx.videoId && prof.videoIds.indexOf(ctx.videoId) === -1) {
+                prof.videoIds.unshift(ctx.videoId);
+              }
+              const chKey = normalizeChannelKeyJs(ctx.channelName, ctx.channelUrl);
+              if (chKey) {
+                prof.channels[chKey] = (prof.channels[chKey] || 0) + 1;
+              }
+              tokenizeTopicText(ctx.title).slice(0, 10).forEach(tok => {
+                prof.topics[tok] = (prof.topics[tok] || 0) + 1;
+              });
+              window.__tubeliteNotInterestedProfile = prof;
+              window.__tlNiProfileVersion = (window.__tlNiProfileVersion || 0) + 1;
+            } catch (_) {}
+
+            const targetUrl = ctx.url || (ctx.videoId ? ('https://m.youtube.com/watch?v=' + ctx.videoId) : '');
+            if (targetUrl && window.TubeLiteBridge && typeof window.TubeLiteBridge.requestNotInterested === 'function') {
+              window.TubeLiteBridge.requestNotInterested(
+                targetUrl,
+                ctx.title || '',
+                ctx.channelName || '',
+                ctx.channelUrl || ''
+              );
+            }
+          }
+
           let activeInjectedMenuBtn = null;
           let activeInjectedMenuRoot = null;
 
@@ -3039,7 +3438,13 @@ class AdBlockEngine(
 
           function injectDownloadMenuItem() {
             try {
-              if (!isDedicatedWatchPage()) {
+              const hasFreshCardCtx = !!(
+                lastOverflowCardContext &&
+                (Date.now() - lastOverflowCardContext.capturedAt) < 8000 &&
+                lastOverflowCardContext.card
+              );
+              const onDedicatedWatch = isDedicatedWatchPage();
+              if (!onDedicatedWatch && !hasFreshCardCtx) {
                 clearInjectedMenuBtn();
                 return;
               }
@@ -3067,53 +3472,57 @@ class AdBlockEngine(
 
               const found = findVisibleMenuAppendParent();
               if (!found || !found.parent) return;
-              // If YouTube's own visible Download row is already in this menu, our click interceptor handles it
-              if (hasNativeDownloadRow(found.root)) return;
-              if (found.root.querySelector('#tubelite-menu-download-item')) return;
 
               const appendParent = found.parent;
               const sampleSibling = appendParent.querySelector('button, ytm-menu-item, [role="menuitem"], [role="option"], yt-list-item-view-model');
               const textColor = resolveMenuTextColor(appendParent, sampleSibling);
 
-              // Trusted-Types-safe DOM creation (never assign innerHTML on m.youtube.com!).
-              const btn = document.createElement('button');
-              btn.id = 'tubelite-menu-download-item';
-              btn.type = 'button';
-              btn.setAttribute('role', 'menuitem');
-              btn.setAttribute('aria-label', 'Download');
-              btn.style.setProperty('display', 'flex', 'important');
-              btn.style.setProperty('flex-direction', 'row', 'important');
-              btn.style.setProperty('align-items', 'center', 'important');
-              btn.style.setProperty('gap', '16px', 'important');
-              btn.style.setProperty('width', '100%', 'important');
-              btn.style.setProperty('min-height', '48px', 'important');
-              btn.style.setProperty('padding', '12px 16px', 'important');
-              btn.style.setProperty('margin', '0', 'important');
-              btn.style.setProperty('border', 'none', 'important');
-              btn.style.setProperty('background', 'transparent', 'important');
-              btn.style.setProperty('color', textColor, 'important');
-              btn.style.setProperty('font-size', '16px', 'important');
-              btn.style.setProperty('font-weight', '400', 'important');
-              btn.style.setProperty('line-height', '22px', 'important');
-              btn.style.setProperty('text-align', 'left', 'important');
-              btn.style.setProperty('cursor', 'pointer', 'important');
-              btn.style.setProperty('box-sizing', 'border-box', 'important');
-              btn.style.setProperty('font-family', 'Roboto,Arial,sans-serif', 'important');
-              btn.style.setProperty('position', 'relative', 'important');
-              btn.style.setProperty('flex-shrink', '0', 'important');
-              btn.style.setProperty('z-index', '2147483647', 'important');
-              btn.style.setProperty('visibility', 'visible', 'important');
-              btn.style.setProperty('opacity', '1', 'important');
-              btn.style.setProperty('pointer-events', 'auto', 'important');
+              // Mode 1: Home / Search / Channel / Up Next video card 3-dots -> inject "Not interested"
+              if (hasFreshCardCtx) {
+                if (isVideoSettingsSheet(found.root)) return;
+                if (hasNativeNotInterestedRow(found.root)) return;
+                if (found.root.querySelector('#tubelite-menu-not-interested-item')) return;
 
-              btn.appendChild(createDownloadIconSvg());
-              const label = document.createElement('span');
-              label.textContent = 'Download';
-              label.style.setProperty('flex', '1', 'important');
-              label.style.setProperty('color', 'inherit', 'important');
-              label.style.setProperty('pointer-events', 'none', 'important');
-              btn.appendChild(label);
+                const capturedCtx = lastOverflowCardContext;
+                const btn = createStyledSheetMenuButton(
+                  'tubelite-menu-not-interested-item',
+                  'Not interested',
+                  'Not interested',
+                  createNotInterestedIconSvg(),
+                  textColor
+                );
+                btn.addEventListener('click', (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.stopImmediatePropagation();
+                  closeOpenBottomSheet();
+                  clearInjectedMenuBtn();
+                  handleNotInterestedSelection(capturedCtx);
+                });
 
+                if (appendParent.firstChild && appendParent.children.length >= 1) {
+                  const targetRef = appendParent.children.length >= 2 ? appendParent.children[1] : appendParent.firstChild;
+                  appendParent.insertBefore(btn, targetRef);
+                } else {
+                  appendParent.appendChild(btn);
+                }
+                activeInjectedMenuBtn = btn;
+                activeInjectedMenuRoot = found.root;
+                return;
+              }
+
+              // Mode 2: Watch page video action / settings overflow -> inject "Download"
+              if (!onDedicatedWatch) return;
+              if (hasNativeDownloadRow(found.root)) return;
+              if (found.root.querySelector('#tubelite-menu-download-item')) return;
+
+              const btn = createStyledSheetMenuButton(
+                'tubelite-menu-download-item',
+                'Download',
+                'Download',
+                createDownloadIconSvg(),
+                textColor
+              );
               btn.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -3336,7 +3745,7 @@ class AdBlockEngine(
           }
 
           function maybeKickstartWatchVideo(player, video) {
-            if (!isDedicatedWatchPage() || adWasShowing) return;
+            if (!isDedicatedWatchPage() || adWasShowing || scrubberTouchActive || root.hasAttribute('data-tubelite-native-scrub')) return;
             if (!player && !video) return;
             if (isActiveAdState(player)) return;
             const key = location.href;
@@ -3906,7 +4315,7 @@ class AdBlockEngine(
           function recolorYouTubeRedToBlue(force) {
             try {
               const now = Date.now();
-              if (!force && (now - lastRecolorAt) < 320) return;
+              if (!force && (scrubberTouchActive || root.hasAttribute('data-tubelite-native-scrub') || (now - lastRecolorAt) < 320)) return;
               lastRecolorAt = now;
               brandingDirty = false;
               const BLUE_PRIMARY = '#0D6EFD';
@@ -4184,6 +4593,7 @@ class AdBlockEngine(
             if (root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement) {
               scheduleControlsVisibilityCheck();
             }
+            if (scrubberTouchActive || root.hasAttribute('data-tubelite-native-scrub')) return;
             if (rafPending || throttleTimer) return;
             rafPending = true;
             throttleTimer = setTimeout(() => {
@@ -4191,6 +4601,8 @@ class AdBlockEngine(
               requestAnimationFrame(() => {
                 rafPending = false;
                 if (document.hidden ||
+                    scrubberTouchActive ||
+                    root.hasAttribute('data-tubelite-native-scrub') ||
                     document.documentElement.hasAttribute('data-tubelite-zoom-active') ||
                     Date.now() < (window.__tlTransitionPauseUntil || 0)) {
                   return;
@@ -4374,7 +4786,10 @@ class AdBlockEngine(
             lastMediaSeekAt = now;
             window.__tlLastUserSeekAt = now;
             lastKickstartAt = 0;
-            handleVideoAdsFast();
+            const activeScrub = !!(scrubberTouchActive || root.hasAttribute('data-tubelite-native-scrub'));
+            if (!activeScrub) {
+              handleVideoAdsFast();
+            }
             if (!adWasShowing &&
                 !window.__tlPipUserPaused &&
                 location.href !== userPausedWatchKey &&
@@ -4383,10 +4798,12 @@ class AdBlockEngine(
               const { video } = getActivePlayerAndVideo();
               if (video && video.paused && !video.ended) {
                 seekResumePendingUntil = now + 5000;
-                scheduleCleanSeekResume(160);
+                if (!activeScrub) {
+                  scheduleCleanSeekResume(160);
+                }
               }
             }
-            reportPlaybackState(true);
+            reportPlaybackState(activeScrub);
           }, true);
           document.addEventListener('playing', () => {
             clearSeekResumeTimer();
@@ -4402,6 +4819,7 @@ class AdBlockEngine(
           }, true);
           document.addEventListener('durationchange', handleVideoAdsFast, true);
           document.addEventListener('timeupdate', () => {
+            if (scrubberTouchActive || root.hasAttribute('data-tubelite-native-scrub')) return;
             const now = Date.now();
             if ((now - lastTimeUpdateCheckAt) < 250) return;
             lastTimeUpdateCheckAt = now;
@@ -4698,19 +5116,20 @@ class AdBlockEngine(
             const inReel = findInPathOrClosest(
               target,
               path,
-              'ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, #shorts-player, ytm-shorts-player, .reel-video-in-sequence, video'
+              'ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, reel-player-overlay-view-model, ytm-shorts-page, #shorts-player, ytm-shorts-player, yt-shorts-player-controls, .reel-video-in-sequence, .reel-video-in-sequence-new, .html5-video-player, video'
             );
             if (!inReel) return false;
             const nonPlayControl = findInPathOrClosest(
               target,
               path,
-              'a[href], ytm-like-button-renderer, ytm-dislike-button-renderer, ytm-comment-button-renderer, ytm-share-button-renderer, ytm-subscribe-button-renderer, ytm-pivot-button-renderer, ytm-menu-renderer, [aria-label*="like" i], [aria-label*="comment" i], [aria-label*="share" i], [aria-label*="subscribe" i], [aria-label*="more" i], [aria-label*="menu" i], [aria-label*="remix" i], [aria-label*="sound" i], [aria-label*="caption" i], input, textarea'
+              'a[href], ytm-like-button-renderer, ytm-dislike-button-renderer, ytm-comment-button-renderer, ytm-share-button-renderer, ytm-subscribe-button-renderer, ytm-pivot-button-renderer, ytm-menu-renderer, ytm-progress-bar, .ytm-progress-bar, [role="slider"], [aria-label*="like" i], [aria-label*="comment" i], [aria-label*="share" i], [aria-label*="subscribe" i], [aria-label*="more" i], [aria-label*="menu" i], [aria-label*="remix" i], [aria-label*="sound" i], [aria-label*="caption" i], input, textarea'
             );
             if (nonPlayControl) return false;
             const btn = findInPathOrClosest(target, path, 'button, [role="button"]');
             if (btn) {
-              const label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.textContent || '')).trim().toLowerCase();
-              if (label && !label.includes('play') && !label.includes('pause') && !label.includes('resume')) {
+              // Check ONLY aria-label/title (never btn.textContent, which includes Short title/channel text inside overlay tap wrappers)
+              const aria = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '')).trim().toLowerCase();
+              if (aria && !aria.includes('play') && !aria.includes('pause') && !aria.includes('resume') && !aria.includes('tap') && !aria.includes('video') && !aria.includes('short')) {
                 return false;
               }
             }
@@ -4763,14 +5182,45 @@ class AdBlockEngine(
             return false;
           }
 
-          const SCRUB_SELECTOR = '.ytp-progress-bar-container, .ytp-progress-bar, .ytp-progress-bar-padding, ytm-progress-bar, .ytm-progress-bar, .ytm-progress-bar-line, .progress-bar-line, .ytProgressBarHost, .ytProgressBarLineProgressBarLine, .ytp-scrubber-container, .ytp-scrubber-button, [role="slider"], [class*="progress-bar" i], [class*="ProgressBar" i], [class*="scrubber" i], [class*="playhead" i], .player-controls-bottom, .ytp-chrome-bottom';
+          const PLAYER_AND_SHORTS_CONTAINER_SELECTOR = '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay, yt-player-controls-overlay, ytm-player-controls-overlay, #player-control-overlay, #player-control-container, ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, reel-player-overlay-view-model, ytm-shorts-page, #shorts-player, ytm-shorts-player, yt-shorts-player-controls, .reel-video-in-sequence, .reel-video-in-sequence-new';
+          const SCRUB_SELECTOR = '.ytp-progress-bar-container, .ytp-progress-bar, .ytp-progress-bar-padding, ytm-progress-bar, .ytm-progress-bar, .ytm-progress-bar-line, .progress-bar-line, .ytProgressBarHost, .ytProgressBarLineProgressBarLine, .ytProgressBarPlayheadHost, .ytProgressBarPlayheadProgressBarPlayheadDot, .ytp-scrubber-container, .ytp-scrubber-button, [role="slider"], [class*="progress-bar" i], [class*="ProgressBar" i], [class*="scrubber" i], [class*="playhead" i], .player-controls-bottom, .ytp-chrome-bottom';
+          let pendingPlayerTapIntent = null;
+
+          function capturePlayerTapIntent(target, path) {
+            if (!isDedicatedWatchPage()) return;
+            const now = Date.now();
+            if (pendingPlayerTapIntent && (now - pendingPlayerTapIntent.at) < 450 && pendingPlayerTapIntent.href === location.href) {
+              return;
+            }
+            const explicitBtn = isExplicitPlayPauseButton(target, path);
+            const shortsTap = isShortsVideoTapSurface(target, path);
+            if (!explicitBtn && !shortsTap) return;
+            const { video } = getActivePlayerAndVideo();
+            if (!video || video.ended) return;
+            const wasPaused = !!video.paused;
+            pendingPlayerTapIntent = {
+              wasPaused: wasPaused,
+              wantResume: wasPaused,
+              href: location.href,
+              isShorts: shortsTap,
+              at: now
+            };
+            if (wasPaused) {
+              window.__tlExplicitPlayTapAt = now;
+              userPausedWatchKey = '';
+              window.__tlUserPausedWatchKey = '';
+              window.__tlPipUserPaused = false;
+              clearSeekResumeTimer();
+            }
+          }
+
           function isSliderTouchTarget(target, path, clientY) {
             if (findInPathOrClosest(target, path, SCRUB_SELECTOR)) return true;
             if (Number.isFinite(clientY) && isDedicatedWatchPage()) {
               const box = document.querySelector('#movie_player, .html5-video-player, #player-container-id, ytm-player');
               if (box && typeof box.getBoundingClientRect === 'function') {
                 const r = box.getBoundingClientRect();
-                if (r.height > 40 && clientY >= (r.top + r.height * 0.60) && clientY <= (r.bottom + 14)) {
+                if (r.height > 40 && clientY >= (r.top + r.height * 0.58) && clientY <= (r.bottom + 14)) {
                   return true;
                 }
               }
@@ -4796,15 +5246,78 @@ class AdBlockEngine(
               const inMenuSurface = handleMenuSurfaceTouchHint(e);
               if (inMenuSurface) {
                 updateScrubberTouchLock(true);
-              } else if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
-                window.__tlLastPlayerTouchAt = Date.now();
+              } else {
                 const ty = e.touches && e.touches[0] ? e.touches[0].clientY : NaN;
                 if (isSliderTouchTarget(target, path, ty)) {
                   updateScrubberTouchLock(true);
                 }
+                if (findInPathOrClosest(target, path, PLAYER_AND_SHORTS_CONTAINER_SELECTOR)) {
+                  window.__tlLastPlayerTouchAt = Date.now();
+                  if (e.isTrusted === true) {
+                    capturePlayerTapIntent(target, path);
+                  }
+                }
               }
             } catch (_) {}
           }, true);
+
+          function captureOverflowCardContextIfApplicable(trigger, path) {
+            if (!trigger) return false;
+            const aria = ((trigger.getAttribute('aria-label') || '') + ' ' + (trigger.getAttribute('title') || '')).toLowerCase().trim();
+            const cls = (typeof trigger.className === 'string' ? trigger.className : '').toLowerCase();
+            const inMenuRenderer = !!findInPathOrClosest(trigger, path, 'ytm-menu-renderer, .media-item-menu, .lockup-attachments-renderer');
+            const hasThreeDotSvg = (() => {
+              const svg = trigger.querySelector ? trigger.querySelector('svg') : null;
+              if (!svg) return false;
+              if (svg.querySelectorAll('circle').length >= 3) return true;
+              const paths = svg.querySelectorAll('path');
+              for (let i = 0; i < paths.length; i++) {
+                const d = (paths[i].getAttribute('d') || '').toLowerCase();
+                if (d.includes('m12 16.5') || d.includes('m12 8') || d.includes('m12 10') || d.includes('m12 3') ||
+                    d.includes('m12 17') || d.includes('m6 12') || d.includes('m12 15') || d.includes('m12 5')) {
+                  return true;
+                }
+              }
+              return false;
+            })();
+            const hasPopup = (trigger.getAttribute('aria-haspopup') || '').toLowerCase() === 'true' ||
+              (trigger.getAttribute('aria-haspopup') || '').toLowerCase() === 'menu';
+            const looksLikeOverflow =
+              inMenuRenderer ||
+              hasThreeDotSvg ||
+              hasPopup ||
+              aria.includes('more') ||
+              aria.includes('action') ||
+              aria.includes('menu') ||
+              aria.includes('option') ||
+              aria.includes('setting') ||
+              cls.includes('overflow') ||
+              cls.includes('menu-button');
+            if (!looksLikeOverflow) return false;
+
+            lastOverflowTapAt = Date.now();
+            const cardEl = findInPathOrClosest(trigger, path, NI_CARD_SELECTOR);
+            if (cardEl &&
+                !findInPathOrClosest(trigger, path, '#movie_player, ytm-custom-control, ytm-slim-video-action-bar-renderer, .slim-video-action-bar-actions, ytm-slim-video-metadata-section-renderer')) {
+              const meta = extractCardMetadata(cardEl);
+              if (meta && (meta.videoId || meta.title)) {
+                lastOverflowCardContext = {
+                  card: meta.card,
+                  videoId: meta.videoId,
+                  url: meta.url,
+                  title: meta.title,
+                  channelName: meta.channelName,
+                  channelUrl: meta.channelUrl,
+                  capturedAt: Date.now()
+                };
+              } else {
+                lastOverflowCardContext = null;
+              }
+            } else {
+              lastOverflowCardContext = null;
+            }
+            return true;
+          }
 
           document.addEventListener('pointerdown', (e) => {
             const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
@@ -4815,15 +5328,21 @@ class AdBlockEngine(
               updateScrubberTouchLock(true);
               return;
             }
-            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay, ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, #shorts-player, ytm-shorts-player')) {
+            const overflowTrigger = findInPathOrClosest(target, path, 'button, ytm-menu-renderer button, yt-icon-button, [role="button"]');
+            if (overflowTrigger && !overflowTrigger.closest('#movie_player, ytm-custom-control')) {
+              captureOverflowCardContextIfApplicable(overflowTrigger, path);
+            }
+            if (isSliderTouchTarget(target, path, e.clientY)) {
+              updateScrubberTouchLock(true);
+            }
+            if (findInPathOrClosest(target, path, PLAYER_AND_SHORTS_CONTAINER_SELECTOR)) {
               window.__tlLastPlayerTouchAt = Date.now();
-              if (isSliderTouchTarget(target, path, e.clientY)) {
-                updateScrubberTouchLock(true);
-              }
               if (e.isTrusted === true && isDedicatedWatchPage()) {
+                capturePlayerTapIntent(target, path);
                 const { video } = getActivePlayerAndVideo();
                 if (isExplicitPlayPauseButton(target, path) || isShortsVideoTapSurface(target, path)) {
-                  if (video && video.paused) {
+                  const wantResume = pendingPlayerTapIntent ? pendingPlayerTapIntent.wantResume : !!(video && video.paused);
+                  if (wantResume) {
                     window.__tlExplicitPlayTapAt = Date.now();
                     userPausedWatchKey = '';
                     window.__tlUserPausedWatchKey = '';
@@ -4840,10 +5359,24 @@ class AdBlockEngine(
             if (scrubberTouchActive) {
               window.__tlLastUserSeekAt = Date.now();
               updateScrubberTouchLock(false);
+              if (isDedicatedWatchPage() && !adWasShowing &&
+                  !window.__tlPipUserPaused &&
+                  location.href !== userPausedWatchKey &&
+                  location.href !== window.__tlUserPausedWatchKey &&
+                  (Date.now() - lastExplicitPauseBtnAt) > 1500) {
+                const { video } = getActivePlayerAndVideo();
+                if (video && video.paused && !video.ended) {
+                  seekResumePendingUntil = Date.now() + 5000;
+                  scheduleCleanSeekResume(110);
+                }
+                reportProgress(true);
+              }
             }
           }
-          document.addEventListener('touchend', () => {
-            releaseScrubberTouchLock();
+          document.addEventListener('touchend', (e) => {
+            if (!e.touches || e.touches.length === 0) {
+              releaseScrubberTouchLock();
+            }
             if (isDedicatedWatchPage()) {
               scheduleMenuStateChecks();
               scheduleControlsVisibilityCheck();
@@ -4897,7 +5430,7 @@ class AdBlockEngine(
             if (findInPathOrClosest(target, path, 'input, textarea, [contenteditable="true"], ytm-comment-renderer, ytm-comment-thread-renderer')) {
               return;
             }
-            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay, ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, #shorts-player, ytm-shorts-player')) {
+            if (findInPathOrClosest(target, path, PLAYER_AND_SHORTS_CONTAINER_SELECTOR)) {
               window.__tlLastPlayerTouchAt = Date.now();
               const clickedMinimizeBtn = findInPathOrClosest(
                 target,
@@ -4914,8 +5447,12 @@ class AdBlockEngine(
               }
               if (e.isTrusted === true && isDedicatedWatchPage()) {
                 const nowTap = Date.now();
-                const isExplicitPlayPause = isExplicitPlayPauseButton(target, path) || isShortsVideoTapSurface(target, path);
+                const tapIntent = (pendingPlayerTapIntent && (nowTap - pendingPlayerTapIntent.at) < 900 && pendingPlayerTapIntent.href === location.href)
+                  ? pendingPlayerTapIntent
+                  : null;
+                pendingPlayerTapIntent = null;
                 const isShortsSurface = isShortsVideoTapSurface(target, path);
+                const isExplicitPlayPause = isExplicitPlayPauseButton(target, path) || isShortsSurface || !!(tapIntent && tapIntent.isShorts);
                 const clickedSwitchControl = findInPathOrClosest(
                   target,
                   path,
@@ -4943,21 +5480,31 @@ class AdBlockEngine(
                 }
                 const { player, video } = getActivePlayerAndVideo();
                 if (isExplicitPlayPause) {
-                  if (video && video.paused && !video.ended) {
+                  const wantResume = tapIntent ? tapIntent.wantResume : !!(video && video.paused && !video.ended);
+                  if (wantResume && (!video || !video.ended)) {
                     window.__tlExplicitPlayTapAt = Date.now();
                     userPausedWatchKey = '';
                     window.__tlUserPausedWatchKey = '';
                     window.__tlPipUserPaused = false;
-                    if (isShortsSurface) {
+                    seekResumePendingUntil = 0;
+                    if (isShortsSurface || (tapIntent && tapIntent.isShorts) || isShortsRoute()) {
                       const expectedHref = location.href;
-                      setTimeout(() => {
-                        if (location.href !== expectedHref || !isShortsRoute()) return;
-                        if (window.__tlUserPausedWatchKey === expectedHref || userPausedWatchKey === expectedHref) return;
-                        const cur = getActivePlayerAndVideo();
-                        if (cur.video && cur.video.paused && !cur.video.ended) {
-                          playVideoSafely(cur.player || player, cur.video);
-                        }
-                      }, 140);
+                      [70, 220].forEach((ms) => {
+                        setTimeout(() => {
+                          if (location.href !== expectedHref || !isShortsRoute()) return;
+                          if (window.__tlUserPausedWatchKey === expectedHref || userPausedWatchKey === expectedHref) return;
+                          const cur = getActivePlayerAndVideo();
+                          if (cur.video && cur.video.paused && !cur.video.ended) {
+                            playVideoSafely(cur.player || player, cur.video);
+                            if (cur.video.paused && typeof window.__tlOrigMediaPlay === 'function') {
+                              try {
+                                const p = window.__tlOrigMediaPlay.call(cur.video);
+                                if (p && typeof p.catch === 'function') p.catch(() => {});
+                              } catch (_) {}
+                            }
+                          }
+                        }, ms);
+                      });
                     }
                   } else if (video && !video.ended) {
                     lastExplicitPauseBtnAt = Date.now();
@@ -4983,6 +5530,35 @@ class AdBlockEngine(
               'button, a, ytm-menu-item, ytm-menu-service-item-renderer, yt-list-item-view-model, ytm-toggle-button-renderer, yt-button-view-model, [role="menuitem"], [role="button"]'
             ) || linkEl;
             if (!trigger) return;
+
+            if (trigger.tagName !== 'A' && !trigger.closest('#movie_player, ytm-custom-control') &&
+                captureOverflowCardContextIfApplicable(trigger, path)) {
+              const ctx = lastOverflowCardContext;
+              const isCardMenu = !!(
+                ctx &&
+                (Date.now() - ctx.capturedAt) < 1200 &&
+                (ctx.url || ctx.videoId)
+              );
+              const bridgeHasCardMenu = !!(
+                window.TubeLiteBridge &&
+                typeof window.TubeLiteBridge.requestOpenCardMenu === 'function'
+              );
+              if (isCardMenu && bridgeHasCardMenu) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                closeOpenBottomSheet();
+                [40, 120].forEach(ms => setTimeout(closeOpenBottomSheet, ms));
+                const targetUrl = ctx.url || ('https://m.youtube.com/watch?v=' + ctx.videoId);
+                window.TubeLiteBridge.requestOpenCardMenu(
+                  targetUrl,
+                  ctx.title || '',
+                  ctx.channelName || '',
+                  ctx.channelUrl || ''
+                );
+                return;
+              }
+            }
 
             // Route watch <-> browse smoothly between persistent Watch WebView and Browse WebView.
             const rawAttrHref = (linkEl ? linkEl.getAttribute('href') : trigger.getAttribute('href')) || '';
@@ -5030,8 +5606,10 @@ class AdBlockEngine(
               return;
             }
 
-            // Allow our injected Download button's own listener to fire cleanly
-            if (trigger.id === 'tubelite-menu-download-item' || (trigger.closest && trigger.closest('#tubelite-menu-download-item'))) {
+            // Allow our injected menu buttons' own listeners to fire cleanly
+            if (trigger.id === 'tubelite-menu-download-item' ||
+                trigger.id === 'tubelite-menu-not-interested-item' ||
+                (trigger.closest && trigger.closest('#tubelite-menu-download-item, #tubelite-menu-not-interested-item'))) {
               return;
             }
 
@@ -5050,64 +5628,74 @@ class AdBlockEngine(
               return;
             }
 
-            if (!isDedicatedWatchPage()) return;
-
-            // Intercept Download anywhere on watch page (action bar OR three-dots menu)
-            if (isExactDownloadAction(text) || isExactDownloadAction(aria)) {
-              e.preventDefault();
-              e.stopPropagation();
-              e.stopImmediatePropagation();
-              const meta = getWatchVideoMeta();
-              closeOpenBottomSheet();
-              if (window.TubeLiteBridge && typeof window.TubeLiteBridge.requestDownload === 'function') {
-                window.TubeLiteBridge.requestDownload(location.href, meta.title, meta.channel);
+            // Capture native "Not interested" selection in Home/Browse sheets too so card hides & future feeds adapt even signed out
+            if (isExactNotInterestedAction(text) || isExactNotInterestedAction(aria)) {
+              if (lastOverflowCardContext && (Date.now() - lastOverflowCardContext.capturedAt) < 10000) {
+                const capturedCtx = lastOverflowCardContext;
+                lastNotInterestedSuppressSignInUntil = Date.now() + 2600;
+                setTimeout(() => {
+                  dismissSignInPrompts();
+                  handleNotInterestedSelection(capturedCtx);
+                }, 45);
               }
               return;
             }
 
-            // Intercept Save / Watch Later anywhere on watch page (action bar OR three-dots menu)
-            if (isExactSaveAction(text) || isExactSaveAction(aria)) {
-              e.preventDefault();
-              e.stopPropagation();
-              e.stopImmediatePropagation();
-              const meta = getWatchVideoMeta();
-              closeOpenBottomSheet();
-              if (window.TubeLiteBridge && typeof window.TubeLiteBridge.requestSave === 'function') {
-                window.TubeLiteBridge.requestSave(location.href, meta.title, meta.channel);
-              }
-              return;
-            }
-
-            // Detect taps on three-dots / more actions / settings buttons (including SVG 3-dot icon buttons)
-            const cls = (typeof trigger.className === 'string' ? trigger.className : '').toLowerCase();
-            const hasThreeDotSvg = (() => {
-              const svg = trigger.querySelector('svg');
-              if (!svg) return false;
-              const circles = svg.querySelectorAll('circle').length;
-              if (circles >= 3) return true;
-              const paths = svg.querySelectorAll('path');
-              for (let i = 0; i < paths.length; i++) {
-                const d = (paths[i].getAttribute('d') || '').toLowerCase();
-                if (d.includes('m12 16.5') || d.includes('m12 8') || d.includes('m12 10.5') || d.includes('m6 12') || d.includes('m12 15')) {
-                  return true;
+            if (isDedicatedWatchPage()) {
+              // Intercept Download anywhere on watch page (action bar OR three-dots menu)
+              if (isExactDownloadAction(text) || isExactDownloadAction(aria)) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                const meta = getWatchVideoMeta();
+                closeOpenBottomSheet();
+                if (window.TubeLiteBridge && typeof window.TubeLiteBridge.requestDownload === 'function') {
+                  window.TubeLiteBridge.requestDownload(location.href, meta.title, meta.channel);
                 }
+                return;
               }
-              return false;
-            })();
-            const hasPopup = (trigger.getAttribute('aria-haspopup') || '').toLowerCase() === 'true' ||
-              (trigger.getAttribute('aria-haspopup') || '').toLowerCase() === 'menu';
-            const looksLikeOverflow =
-              hasThreeDotSvg ||
-              hasPopup ||
-              aria.includes('more') ||
-              aria.includes('action') ||
-              aria.includes('menu') ||
-              aria.includes('option') ||
-              aria.includes('setting') ||
-              cls.includes('overflow') ||
-              cls.includes('menu-button');
-            if (looksLikeOverflow) {
-              lastOverflowTapAt = Date.now();
+
+              // Intercept Save / Watch Later anywhere on watch page (action bar OR three-dots menu)
+              if (isExactSaveAction(text) || isExactSaveAction(aria)) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                const meta = getWatchVideoMeta();
+                closeOpenBottomSheet();
+                if (window.TubeLiteBridge && typeof window.TubeLiteBridge.requestSave === 'function') {
+                  window.TubeLiteBridge.requestSave(location.href, meta.title, meta.channel);
+                }
+                return;
+              }
+            }
+
+            // Detect taps on three-dots / more actions / settings buttons on Home, Search, and Watch pages
+            if (captureOverflowCardContextIfApplicable(trigger, path)) {
+              const ctx = lastOverflowCardContext;
+              const isCardMenu = !!(
+                ctx &&
+                (Date.now() - ctx.capturedAt) < 1200 &&
+                (ctx.url || ctx.videoId)
+              );
+              const bridgeHasCardMenu = !!(
+                window.TubeLiteBridge &&
+                typeof window.TubeLiteBridge.requestOpenCardMenu === 'function'
+              );
+              if (isCardMenu && bridgeHasCardMenu && !trigger.closest('#movie_player, ytm-custom-control')) {
+                e.preventDefault();
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                closeOpenBottomSheet();
+                [40, 120].forEach(ms => setTimeout(closeOpenBottomSheet, ms));
+                const targetUrl = ctx.url || ('https://m.youtube.com/watch?v=' + ctx.videoId);
+                window.TubeLiteBridge.requestOpenCardMenu(
+                  targetUrl,
+                  ctx.title || '',
+                  ctx.channelName || '',
+                  ctx.channelUrl || ''
+                );
+                return;
+              }
               [20, 80, 160, 280, 450, 750, 1100, 1600].forEach(ms => setTimeout(injectDownloadMenuItem, ms));
             }
           }, true);
@@ -5145,6 +5733,9 @@ class AdBlockEngine(
             if (brandingDirty) {
               applyTubeLiteBranding(false);
             }
+            if ((Date.now() - lastOverflowTapAt) < 4800 || activeInjectedMenuBtn) {
+              injectDownloadMenuItem();
+            }
             const onWatch = isDedicatedWatchPage();
             if (onWatch) {
               const { video } = getActivePlayerAndVideo();
@@ -5155,14 +5746,12 @@ class AdBlockEngine(
                 reportVideoMetadata();
                 reportPlaybackState();
               }
-              if ((Date.now() - lastOverflowTapAt) < 4800 || activeInjectedMenuBtn) {
-                injectDownloadMenuItem();
-              }
               if (lastVideoMenuOpen === true) {
                 reportVideoMenuState();
               }
             } else {
               window.__tubeliteEnforceFeedPlayback();
+              applyNotInterestedFeedFilter();
             }
           }, 2500);
 

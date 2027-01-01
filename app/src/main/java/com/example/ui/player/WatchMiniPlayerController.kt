@@ -35,6 +35,7 @@ import androidx.webkit.WebViewFeature
 import com.example.R
 import com.example.adblock.AdBlockEngine
 import com.example.data.repository.LibraryRepository
+import com.example.data.repository.NotInterestedProfile
 import com.example.databinding.LayoutMiniPlayerBinding
 import com.example.web.AppRoute
 import com.example.web.WebBridge
@@ -65,6 +66,7 @@ class WatchMiniPlayerController(
     private val userAgent: String,
     private val isDarkMode: () -> Boolean,
     private val subscribedKeysProvider: () -> List<String>,
+    private val notInterestedProfileProvider: () -> NotInterestedProfile = { NotInterestedProfile() },
     private val host: Host
 ) : WebBridge.BridgeListener {
 
@@ -77,6 +79,8 @@ class WatchMiniPlayerController(
         fun onWatchDownloadRequested(url: String, title: String, channelName: String)
         fun onWatchSaveRequested(url: String, title: String, channelName: String)
         fun onWatchSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String)
+        fun onWatchNotInterestedRequested(url: String, title: String, channelName: String, channelUrl: String) {}
+        fun onWatchOpenCardMenuRequested(url: String, title: String, channelName: String, channelUrl: String) {}
         fun onWatchAdSkipped()
         fun onWatchVideoMetaUpdated(url: String, title: String, channelName: String)
         fun onWatchPlaybackProgress(url: String, positionSec: Int, durationSec: Int)
@@ -969,6 +973,7 @@ class WatchMiniPlayerController(
         syncYoutubeThemeCookie(cm, isDarkMode())
         safeEvalJs(adBlockEngine.buildSyncSettingsScript(repository.appSettings.value))
         syncSubscriptions()
+        syncNotInterestedProfile()
     }
 
     fun exitSimulatedFullscreen() {
@@ -979,6 +984,16 @@ class WatchMiniPlayerController(
     fun syncSubscriptions() {
         if (!isWebViewAlive) return
         safeEvalJs(adBlockEngine.buildSyncSubscriptionsScript(subscribedKeysProvider()))
+    }
+
+    fun syncNotInterestedProfile() {
+        if (!isWebViewAlive) return
+        safeEvalJs(adBlockEngine.buildSyncNotInterestedProfileScript(notInterestedProfileProvider()))
+    }
+
+    fun restoreNotInterestedCard(videoId: String) {
+        if (!isWebViewAlive) return
+        safeEvalJs(adBlockEngine.buildRestoreNotInterestedCardScript(videoId, notInterestedProfileProvider()))
     }
 
     fun clearCache() {
@@ -1414,6 +1429,7 @@ class WatchMiniPlayerController(
         )
         safeEvalJs(script)
         syncSubscriptions()
+        syncNotInterestedProfile()
         when (state) {
             WatchPlayerState.MINI -> safeEvalJs(adBlockEngine.buildSetWatchMiniModeScript(true))
             WatchPlayerState.PIP -> safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
@@ -2076,6 +2092,14 @@ class WatchMiniPlayerController(
             channelUrl,
             avatarUrl
         )
+    }
+
+    override fun onNotInterestedRequested(url: String, title: String, channelName: String, channelUrl: String) {
+        host.onWatchNotInterestedRequested(url, title, channelName, channelUrl)
+    }
+
+    override fun onOpenCardMenuRequested(url: String, title: String, channelName: String, channelUrl: String) {
+        host.onWatchOpenCardMenuRequested(url, title, channelName, channelUrl)
     }
 
     override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {

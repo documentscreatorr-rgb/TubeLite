@@ -1,17 +1,25 @@
 package com.example.ui.player
 
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Rational
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -21,6 +29,7 @@ import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -28,6 +37,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -36,6 +46,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.example.R
@@ -68,6 +79,34 @@ class OfflinePlayerActivity : AppCompatActivity() {
     private var currentSpeedIndex = 1 // 1.0x
     private var hasAppliedInitialSeek = false
     private var lastDbPersistAtMs = 0L
+
+    private var enteringPipMode = false
+    private var pendingPipExitDecision = false
+    private var suppressAutoPipForShare = false
+    private var isPipReceiverRegistered = false
+    private var lastPipParamsSignature = ""
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_OFFLINE_PIP_CONTROL) return
+            when (intent.getIntExtra(EXTRA_OFFLINE_PIP_CONTROL_TYPE, -1)) {
+                PIP_CONTROL_REWIND -> seekRelative(-10_000L)
+                PIP_CONTROL_PLAY_PAUSE -> {
+                    val exo = player ?: return
+                    if (exo.playbackState == Player.STATE_ENDED) {
+                        exo.seekTo(0L)
+                        exo.play()
+                    } else if (exo.isPlaying) {
+                        exo.pause()
+                    } else {
+                        exo.play()
+                    }
+                }
+                PIP_CONTROL_FORWARD -> seekRelative(10_000L)
+            }
+            updateOfflinePipParams()
+        }
+    }
 
     private val autoHideControlsRunnable = Runnable { setControlsVisible(false) }
     private val autoHideUnlockRunnable = Runnable { binding.btnUnlockOffline.isVisible = false }
@@ -108,11 +147,27 @@ class OfflinePlayerActivity : AppCompatActivity() {
         setupControls()
         setupGestureOverlay()
         syncZoomAndGestureFlags()
+        ContextCompat.registerReceiver(
+            this,
+            pipActionReceiver,
+            IntentFilter(ACTION_OFFLINE_PIP_CONTROL),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        isPipReceiverRegistered = true
         loadVideoAndStartPlayer()
     }
 
     private fun applySystemBarInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.offlinePlayerRoot) { _, windowInsets ->
+            if (isInPipModeSafe()) {
+                binding.offlineZoomContainer.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                    leftMargin = 0
+                    topMargin = 0
+                    rightMargin = 0
+                    bottomMargin = 0
+                }
+                return@setOnApplyWindowInsetsListener windowInsets
+            }
             val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             // Keep Zoom-to-Fill & video viewport strictly below/clear of the punch-hole camera cutout.
@@ -280,7 +335,12 @@ class OfflinePlayerActivity : AppCompatActivity() {
                 isScrubbing = false
                 val dur = player?.duration?.takeIf { it > 0L } ?: return
                 val pct = seekBar?.progress ?: 0
-                val targetMs = (dur * pct.toLong()) / 1000L
+                val rawMs = (dur * pct.toLong()) / 1000L
+                val targetMs = if (dur > 3000L && pct < 995) {
+                    rawMs.coerceAtMost(dur - 1000L)
+                } else {
+                    rawMs.coerceIn(0L, dur)
+                }
                 player?.seekTo(targetMs)
                 scheduleControlsAutoHide()
             }
@@ -463,15 +523,20 @@ class OfflinePlayerActivity : AppCompatActivity() {
     }
 
     private fun syncZoomAndGestureFlags() {
+        val inPip = isInPipModeSafe()
         val hasPlayableVideo = player != null && !binding.errorOverlay.isVisible
-        val active = hasPlayableVideo && !isLocked
+        val active = hasPlayableVideo && !isLocked && !inPip
         binding.offlineZoomContainer.zoomEnabled = active
         binding.offlineZoomContainer.landscapeGesturesEnabled = active
         binding.offlineZoomContainer.seekGestureEnabled = active
         binding.offlineZoomContainer.portraitMinimizeEnabled = false
         if (::offlineZoomController.isInitialized) {
             offlineZoomController.setHudSuppressed(!active)
-            if (active && !offlineZoomController.isActive) {
+            if (inPip) {
+                if (offlineZoomController.isActive) {
+                    offlineZoomController.deactivate(resetZoom = true)
+                }
+            } else if (active && !offlineZoomController.isActive) {
                 offlineZoomController.activate(showHudImmediately = false)
             } else if (!hasPlayableVideo && offlineZoomController.isActive) {
                 offlineZoomController.deactivate(resetZoom = true)
@@ -479,7 +544,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
                 offlineZoomController.refreshFillScale()
             }
         }
-        if (isLocked && ::landscapeGestureController.isInitialized) {
+        if ((isLocked || inPip) && ::landscapeGestureController.isInitialized) {
             landscapeGestureController.hideImmediate()
         }
     }
@@ -547,6 +612,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
             .build().also { instance ->
             player = instance
             binding.playerView.player = instance
+            instance.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             instance.setPlaybackSpeed(SPEED_STEPS[currentSpeedIndex])
             instance.repeatMode = if (app.repository.appSettings.value.loopVideoEnabled) {
                 Player.REPEAT_MODE_ONE
@@ -555,7 +621,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
             }
             instance.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    binding.loadingProgress.isVisible = playbackState == Player.STATE_BUFFERING
+                    binding.loadingProgress.isVisible = !isInPipModeSafe() && playbackState == Player.STATE_BUFFERING
                     if (playbackState == Player.STATE_READY && !hasAppliedInitialSeek) {
                         hasAppliedInitialSeek = true
                         val resumeSec = entity.lastPositionSec
@@ -565,15 +631,19 @@ class OfflinePlayerActivity : AppCompatActivity() {
                         updateProgressUi()
                     }
                     if (playbackState == Player.STATE_ENDED) {
-                        setControlsVisible(true)
+                        if (!isInPipModeSafe()) {
+                            setControlsVisible(true)
+                        }
                         persistProgressSnapshot(forceCompleted = true)
                     }
                     syncPlayPauseIcon()
+                    updateOfflinePipParams()
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     syncPlayPauseIcon()
                     updateKeepScreenOn(isPlaying)
+                    updateOfflinePipParams()
                     handler.removeCallbacks(progressTicker)
                     if (isPlaying) {
                         handler.post(progressTicker)
@@ -593,6 +663,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
                             if (::offlineZoomController.isInitialized && offlineZoomController.isActive) {
                                 offlineZoomController.refreshFillScale()
                             }
+                            updateOfflinePipParams()
                         }
                     }
                 }
@@ -616,6 +687,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
         syncZoomAndGestureFlags()
         syncPlayPauseIcon()
         scheduleControlsAutoHide()
+        updateOfflinePipParams()
     }
 
     private fun showMissingFileError(message: String) {
@@ -624,6 +696,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
         binding.tvErrorMessage.text = message
         binding.errorOverlay.isVisible = true
         syncZoomAndGestureFlags()
+        updateOfflinePipParams()
     }
 
     private fun shareOfflineItem(item: VideoEntity) {
@@ -632,9 +705,13 @@ class OfflinePlayerActivity : AppCompatActivity() {
             Snackbar.make(binding.offlinePlayerRoot, R.string.msg_offline_file_missing, Snackbar.LENGTH_SHORT).show()
             return
         }
+        suppressAutoPipForShare = true
+        updateOfflinePipParams()
         runCatching {
             startActivity(Intent.createChooser(intent, getString(R.string.action_share_offline_file)))
         }.onFailure {
+            suppressAutoPipForShare = false
+            updateOfflinePipParams()
             Snackbar.make(binding.offlinePlayerRoot, R.string.msg_external_link_error, Snackbar.LENGTH_SHORT).show()
         }
     }
@@ -756,19 +833,190 @@ class OfflinePlayerActivity : AppCompatActivity() {
         }
     }
 
+    internal fun shouldAutoEnterOfflinePip(): Boolean {
+        val exo = player ?: return false
+        return !suppressAutoPipForShare &&
+            !binding.errorOverlay.isVisible &&
+            app.repository.appSettings.value.autoPipEnabled &&
+            exo.playWhenReady &&
+            exo.playbackState != Player.STATE_ENDED
+    }
+
+    private fun isInPipModeSafe(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+    }
+
+    private fun createOfflinePipAction(
+        iconRes: Int,
+        labelRes: Int,
+        controlType: Int,
+        requestCode: Int
+    ): RemoteAction {
+        val intent = Intent(ACTION_OFFLINE_PIP_CONTROL)
+            .setPackage(packageName)
+            .putExtra(EXTRA_OFFLINE_PIP_CONTROL_TYPE, controlType)
+        val pendingIntent = PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val label = getString(labelRes)
+        return RemoteAction(
+            Icon.createWithResource(this, iconRes),
+            label,
+            label,
+            pendingIntent
+        )
+    }
+
+    internal fun buildOfflinePipParams(): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val playing = player?.isPlaying == true
+        val actions = listOf(
+            createOfflinePipAction(
+                iconRes = R.drawable.ic_replay_10,
+                labelRes = R.string.cd_mini_player_rewind_10,
+                controlType = PIP_CONTROL_REWIND,
+                requestCode = 201
+            ),
+            createOfflinePipAction(
+                iconRes = if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow,
+                labelRes = if (playing) R.string.cd_mini_player_pause else R.string.cd_mini_player_play,
+                controlType = PIP_CONTROL_PLAY_PAUSE,
+                requestCode = 202
+            ),
+            createOfflinePipAction(
+                iconRes = R.drawable.ic_forward_10,
+                labelRes = R.string.cd_mini_player_forward_10,
+                controlType = PIP_CONTROL_FORWARD,
+                requestCode = 203
+            )
+        )
+        val clampedRatio = videoAspectRatio
+            .takeIf { it.isFinite() && it > 0f }
+            ?.coerceIn(0.42f, 2.39f)
+            ?: (16f / 9f)
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((clampedRatio * 1000f).toInt().coerceAtLeast(100), 1000))
+            .setActions(actions)
+        val rect = Rect()
+        if (binding.offlineZoomContainer.getGlobalVisibleRect(rect) && !rect.isEmpty) {
+            builder.setSourceRectHint(rect)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(shouldAutoEnterOfflinePip())
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updateOfflinePipParams() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isFinishing && !isDestroyed) {
+            val autoEnter = shouldAutoEnterOfflinePip()
+            val playing = player?.isPlaying == true
+            val ratioKey = ((videoAspectRatio * 100f).toInt())
+            val sig = "$autoEnter|$playing|$ratioKey|${isInPipModeSafe()}"
+            if (sig == lastPipParamsSignature) return
+            lastPipParamsSignature = sig
+            buildOfflinePipParams()?.let { params ->
+                runCatching { setPictureInPictureParams(params) }
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (shouldAutoEnterOfflinePip() && !isInPipModeSafe()) {
+            enterOfflinePipIfSupported()
+        }
+    }
+
+    private fun enterOfflinePipIfSupported() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            enteringPipMode = true
+            val params = buildOfflinePipParams() ?: run {
+                enteringPipMode = false
+                return
+            }
+            val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
+            if (!entered) {
+                enteringPipMode = false
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!isInPictureInPictureMode) {
+            enteringPipMode = false
+        }
+        if (isInPictureInPictureMode) {
+            pendingPipExitDecision = false
+            isLocked = false
+            isScrubbing = false
+            binding.offlineZoomContainer.cancelActiveGesture()
+            handler.removeCallbacks(autoHideControlsRunnable)
+            handler.removeCallbacks(autoHideUnlockRunnable)
+            controlsVisible = false
+            binding.controlsOverlay.isVisible = false
+            binding.offlineLockShield.isVisible = false
+            binding.btnUnlockOffline.isVisible = false
+            binding.tvDoubleTapRewind.isVisible = false
+            binding.tvDoubleTapForward.isVisible = false
+            binding.loadingProgress.isVisible = false
+            binding.offlineZoomContainer.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                leftMargin = 0
+                topMargin = 0
+                rightMargin = 0
+                bottomMargin = 0
+            }
+            syncZoomAndGestureFlags()
+            updateOfflinePipParams()
+        } else {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                pendingPipExitDecision = false
+                completeRestoreFromPip()
+            } else {
+                // While in PiP, Android keeps the Activity STARTED. Wait for onResume() vs onStop().
+                pendingPipExitDecision = true
+                player?.pause()
+            }
+        }
+        ViewCompat.requestApplyInsets(binding.offlinePlayerRoot)
+    }
+
+    private fun completeRestoreFromPip() {
+        isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        ViewCompat.requestApplyInsets(binding.offlinePlayerRoot)
+        syncSystemBars()
+        syncZoomAndGestureFlags()
+        setControlsVisible(true)
+        updateOfflinePipParams()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        syncSystemBars()
-        binding.offlineZoomContainer.post {
-            if (!isFinishing && !isDestroyed && ::offlineZoomController.isInitialized && offlineZoomController.isActive) {
-                offlineZoomController.refreshFillScale()
+        if (!isInPipModeSafe()) {
+            syncSystemBars()
+            binding.offlineZoomContainer.post {
+                if (!isFinishing && !isDestroyed && ::offlineZoomController.isInitialized && offlineZoomController.isActive) {
+                    offlineZoomController.refreshFillScale()
+                }
             }
         }
     }
 
     override fun onStart() {
         super.onStart()
+        if (pendingPipExitDecision && !isInPipModeSafe()) {
+            pendingPipExitDecision = false
+            completeRestoreFromPip()
+        }
         if (player?.isPlaying == true) {
             handler.removeCallbacks(progressTicker)
             handler.post(progressTicker)
@@ -777,22 +1025,46 @@ class OfflinePlayerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        suppressAutoPipForShare = false
+        enteringPipMode = false
+        isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (pendingPipExitDecision && !isInPipModeSafe()) {
+            pendingPipExitDecision = false
+            completeRestoreFromPip()
+        }
+        updateOfflinePipParams()
+    }
+
     override fun onPause() {
         persistProgressSnapshot()
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !isInPictureInPictureMode) {
+        val keepAliveForPip = isInPipModeSafe() || enteringPipMode || shouldAutoEnterOfflinePip()
+        if (!keepAliveForPip) {
             player?.pause()
         }
         super.onPause()
     }
 
     override fun onStop() {
-        handler.removeCallbacks(progressTicker)
+        val inPip = isInPipModeSafe() || enteringPipMode
+        if (!inPip && pendingPipExitDecision) {
+            pendingPipExitDecision = false
+            player?.pause()
+        }
+        if (!inPip) {
+            handler.removeCallbacks(progressTicker)
+        }
         persistProgressSnapshot()
         super.onStop()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        if (isPipReceiverRegistered) {
+            isPipReceiverRegistered = false
+            runCatching { unregisterReceiver(pipActionReceiver) }
+        }
         if (::landscapeGestureController.isInitialized) {
             landscapeGestureController.release()
         }
@@ -810,6 +1082,11 @@ class OfflinePlayerActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val ACTION_OFFLINE_PIP_CONTROL = "com.example.tubelite.ACTION_OFFLINE_PIP_CONTROL"
+        private const val EXTRA_OFFLINE_PIP_CONTROL_TYPE = "extra_offline_pip_control_type"
+        private const val PIP_CONTROL_REWIND = 1
+        private const val PIP_CONTROL_PLAY_PAUSE = 2
+        private const val PIP_CONTROL_FORWARD = 3
         private const val EXTRA_VIDEO_ID = "extra_video_id"
         private const val PROGRESS_TICK_MS = 1000L
         private const val DB_PERSIST_INTERVAL_MS = 12_000L

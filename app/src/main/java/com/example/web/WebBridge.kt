@@ -28,6 +28,18 @@ class WebBridge(
         fun onSimulatedFullscreenChanged(isFullscreen: Boolean) {}
         fun onScrubberTouchActiveChanged(active: Boolean) {}
         fun onPlayerControlsVisibilityChanged(visible: Boolean) {}
+        fun onNotInterestedRequested(
+            url: String,
+            title: String,
+            channelName: String,
+            channelUrl: String
+        ) {}
+        fun onOpenCardMenuRequested(
+            url: String,
+            title: String,
+            channelName: String,
+            channelUrl: String
+        ) {}
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -152,6 +164,32 @@ class WebBridge(
     @JavascriptInterface
     fun setPlayerControlsVisible(visible: Boolean) {
         mainHandler.post { listener.onPlayerControlsVisibilityChanged(visible) }
+    }
+
+    @JavascriptInterface
+    fun requestNotInterested(url: String?, title: String?, channelName: String?, channelUrl: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post {
+            listener.onNotInterestedRequested(
+                url = url.trim(),
+                title = title.orEmpty().trim(),
+                channelName = channelName.orEmpty().trim(),
+                channelUrl = channelUrl.orEmpty().trim()
+            )
+        }
+    }
+
+    @JavascriptInterface
+    fun requestOpenCardMenu(url: String?, title: String?, channelName: String?, channelUrl: String?) {
+        if (url.isNullOrBlank()) return
+        mainHandler.post {
+            listener.onOpenCardMenuRequested(
+                url = url.trim(),
+                title = title.orEmpty().trim(),
+                channelName = channelName.orEmpty().trim(),
+                channelUrl = channelUrl.orEmpty().trim()
+            )
+        }
     }
 
     companion object {
