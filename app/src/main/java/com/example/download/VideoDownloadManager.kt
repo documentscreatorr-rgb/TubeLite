@@ -37,6 +37,7 @@ class VideoDownloadManager(
     private val appContext = context.applicationContext
     private val httpClient: OkHttpClient = YoutubeStreamExtractor.defaultHttpClient()
     private val extractor = YoutubeStreamExtractor(httpClient)
+    private val webViewFallback = WebViewDownloadFallback(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -191,7 +192,16 @@ class VideoDownloadManager(
                 totalBytes = 0L
             )
 
-            val candidatePlans = extractor.extractCandidatePlans(videoId, quality)
+            var lastError: Exception? = null
+            var completedResult: Pair<File, Long>? = null
+
+            val candidatePlans = runCatching {
+                extractor.extractCandidatePlans(videoId, quality)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                lastError = err as? Exception ?: IOException(err.message ?: "Stream extraction failed", err)
+            }.getOrDefault(emptyList())
+
             val firstMeta = candidatePlans.firstOrNull()
             if (firstMeta != null) {
                 if (firstMeta.title.isNotBlank()) {
@@ -204,9 +214,6 @@ class VideoDownloadManager(
                     durationSec = firstMeta.durationSec
                 )
             }
-
-            var lastError: Exception? = null
-            var completedResult: Pair<File, Long>? = null
 
             for ((attemptIdx, extracted) in candidatePlans.withIndex()) {
                 if (!coroutineContext.isActive || pausedByUser.contains(videoId) || cancelledByUser.contains(videoId)) {
@@ -227,6 +234,74 @@ class VideoDownloadManager(
                     lastError = e
                     cleanupTempFiles(videoId)
                     deleteLocalFilesForVideo(offlineVideosDir, videoId)
+                }
+            }
+
+            if (completedResult == null) {
+                if (!coroutineContext.isActive || pausedByUser.contains(videoId) || cancelledByUser.contains(videoId)) {
+                    throw CancellationException("Download paused or cancelled")
+                }
+                cleanupTempFiles(videoId)
+                deleteLocalFilesForVideo(offlineVideosDir, videoId)
+                val targetFile = File(offlineVideosDir, "video_$videoId.mp4")
+                val partFile = File(tempPartsDir, "${videoId}_wv.mp4.part")
+                completedResult = try {
+                    webViewFallback.extractAndDownload(
+                        videoId = videoId,
+                        partFile = partFile,
+                        targetFile = targetFile,
+                        onMetaDiscovered = { meta ->
+                            if (meta.title.isNotBlank()) displayTitle = meta.title
+                            repository.updateDownloadMetadata(
+                                videoId = videoId,
+                                title = displayTitle,
+                                channelName = meta.channelName.ifBlank { initialChannel },
+                                durationSec = meta.durationSec
+                            )
+                        },
+                        tryOkHttpDownload = { streamUrl, ua, headers, knownTotal ->
+                            downloadStreamWithResume(
+                                url = streamUrl,
+                                userAgent = ua,
+                                extraHeaders = headers,
+                                destFile = partFile,
+                                knownTotalBytes = knownTotal,
+                                onBytesProgress = { done, totalBytes ->
+                                    val pct = if (totalBytes > 0L) ((done * 100L) / totalBytes).toInt().coerceIn(0, 99) else 0
+                                    onNotificationProgress(displayTitle, pct, done, totalBytes, totalBytes <= 0L)
+                                    repository.updateDownloadProgress(
+                                        videoId = videoId,
+                                        status = VideoEntity.DOWNLOAD_STATUS_DOWNLOADING,
+                                        progress = pct,
+                                        downloadedBytes = done,
+                                        totalBytes = totalBytes
+                                    )
+                                }
+                            )
+                        },
+                        onProgress = { done, totalBytes ->
+                            val pct = if (totalBytes > 0L) ((done * 100L) / totalBytes).toInt().coerceIn(1, 99) else 0
+                            onNotificationProgress(displayTitle, pct, done, totalBytes, totalBytes <= 0L)
+                            repository.updateDownloadProgress(
+                                videoId = videoId,
+                                status = VideoEntity.DOWNLOAD_STATUS_DOWNLOADING,
+                                progress = pct,
+                                downloadedBytes = done,
+                                totalBytes = totalBytes
+                            )
+                        }
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    val primaryMsg = lastError?.message?.takeIf { it.isNotBlank() }
+                    val fallbackMsg = e.message?.takeIf { it.isNotBlank() }
+                    val combined = when {
+                        primaryMsg != null && fallbackMsg != null && primaryMsg != fallbackMsg ->
+                            "$primaryMsg ($fallbackMsg)"
+                        else -> fallbackMsg ?: primaryMsg ?: "Download failed"
+                    }
+                    throw IOException(combined, e)
                 }
             }
 

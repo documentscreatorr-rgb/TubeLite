@@ -223,5 +223,29 @@ class YoutubeStreamExtractorTest {
             null,
             YoutubeStreamExtractor.parseCapturedWebViewUrl("dQw4w9WgXcQ", sqLiveUrl, "Mozilla/5.0 Test")
         )
+
+        val sabrAitagsUrl = "$rawUrl&aitags=134%2C136%2C140"
+        assertEquals(
+            null,
+            YoutubeStreamExtractor.parseCapturedWebViewUrl("dQw4w9WgXcQ", sabrAitagsUrl, "Mozilla/5.0 Test")
+        )
+
+        val sabrFlagUrl = "$rawUrl&sabr=1"
+        assertEquals(
+            null,
+            YoutubeStreamExtractor.parseCapturedWebViewUrl("dQw4w9WgXcQ", sabrFlagUrl, "Mozilla/5.0 Test")
+        )
+
+        val muxedNoClenUrl = "https://rr3---sn-test.googlevideo.com/videoplayback" +
+            "?expire=1799999999&ei=abc&ip=1.2.3.4&id=o-test&itag=18&source=youtube" +
+            "&mime=video%2Fmp4&pot=webPotToken"
+        val parsedMuxed = YoutubeStreamExtractor.parseCapturedWebViewUrl(
+            videoId = "dQw4w9WgXcQ",
+            rawUrl = muxedNoClenUrl,
+            userAgent = "Mozilla/5.0 Test"
+        )
+        assertNotNull(parsedMuxed)
+        assertTrue(parsedMuxed!!.isMuxed)
+        assertEquals(18, parsedMuxed.itag)
     }
 }
