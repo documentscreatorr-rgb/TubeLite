@@ -476,6 +476,10 @@ class AdBlockEngineTest {
         assertFalse(shortsFn.contains("btn.textContent || ''"))
         assertTrue(watchScript.contains("reel-player-overlay-view-model"))
         assertTrue(watchScript.contains("__tlOrigMediaPlay.call(cur.video)"))
+        assertTrue(watchScript.contains("id === 'shorts-player' || id === 'shorts-container'"))
+        assertTrue(watchScript.contains("if (Number.isFinite(clientY) && isDedicatedWatchPage() && !isShortsRoute())"))
+        assertTrue(watchScript.contains("(nowPause - (window.__tlExplicitPlayTapAt || 0)) >= 1500"))
+        assertTrue(watchScript.contains("pTag === 'ytm-shorts-page'"))
     }
 
     @Test
