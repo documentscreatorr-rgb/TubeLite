@@ -15,18 +15,9 @@ import com.example.MainActivity
 import com.example.R
 import com.example.TubeLiteApp
 import com.example.ui.player.OfflinePlayerActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
-class VideoDownloadService : Service() {
+class VideoDownloadService : Service(), VideoDownloadManager.ServiceListener {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val concurrencySemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
     private lateinit var downloadManager: VideoDownloadManager
     private lateinit var notificationManager: NotificationManager
 
@@ -38,65 +29,26 @@ class VideoDownloadService : Service() {
         downloadManager = (application as TubeLiteApp).downloadManager
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannel()
+        downloadManager.registerServiceListener(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         when (intent?.action) {
-            ACTION_START_DOWNLOAD -> {
-                val videoId = intent.getStringExtra(EXTRA_VIDEO_ID).orEmpty()
-                val url = intent.getStringExtra(EXTRA_URL).orEmpty()
-                val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
-                val channelName = intent.getStringExtra(EXTRA_CHANNEL).orEmpty()
-                val quality = intent.getStringExtra(EXTRA_QUALITY).orEmpty()
-                if (videoId.isBlank() || url.isBlank()) {
-                    stopIfIdle()
-                    return START_NOT_STICKY
-                }
-
+            ACTION_ENSURE_FOREGROUND -> {
+                val title = intent.getStringExtra(EXTRA_TITLE)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: getString(R.string.default_video_title)
                 promoteToForeground(
-                    title = title.ifBlank { getString(R.string.default_video_title) },
+                    title = title,
                     progress = 0,
                     downloadedBytes = 0L,
                     totalBytes = 0L,
                     indeterminate = true
                 )
-
-                var generation = 0L
-                val job = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                    concurrencySemaphore.withPermit {
-                        val result = downloadManager.executeDownloadTask(
-                            videoId = videoId,
-                            url = url,
-                            initialTitle = title,
-                            initialChannel = channelName,
-                            quality = quality,
-                            generation = generation,
-                            onNotificationProgress = { curTitle, progress, done, total, indet ->
-                                promoteToForeground(
-                                    title = curTitle,
-                                    progress = progress,
-                                    downloadedBytes = done,
-                                    totalBytes = total,
-                                    indeterminate = indet
-                                )
-                            }
-                        )
-                        if (result.isSuccess) {
-                            postCompletedNotification(
-                                videoId,
-                                title.ifBlank { getString(R.string.default_video_title) },
-                                quality
-                            )
-                        }
-                    }
-                }
-                generation = downloadManager.registerJob(videoId, job)
-                job.invokeOnCompletion {
-                    downloadManager.unregisterJob(videoId, job)
+                if (downloadManager.activeDownloadCount() == 0) {
                     stopIfIdle()
                 }
-                job.start()
             }
 
             ACTION_PAUSE_ALL -> {
@@ -117,19 +69,51 @@ class VideoDownloadService : Service() {
     }
 
     override fun onDestroy() {
-        serviceScope.cancel()
+        if (::downloadManager.isInitialized) {
+            downloadManager.unregisterServiceListener(this)
+        }
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onDownloadNotificationProgress(
+        title: String,
+        progress: Int,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        indeterminate: Boolean
+    ) {
+        promoteToForeground(
+            title = title,
+            progress = progress,
+            downloadedBytes = downloadedBytes,
+            totalBytes = totalBytes,
+            indeterminate = indeterminate
+        )
+    }
+
+    override fun onDownloadTaskCompleted(videoId: String, title: String, quality: String) {
+        postCompletedNotification(
+            videoId = videoId,
+            title = title.ifBlank { getString(R.string.default_video_title) },
+            quality = quality
+        )
+    }
+
+    override fun onAllDownloadsIdle() {
+        stopIfIdle()
+    }
+
     private fun stopIfIdle() {
-        if (downloadManager.activeDownloadCount() == 0) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+        if (!::downloadManager.isInitialized || downloadManager.activeDownloadCount() == 0) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
             }
             stopSelfResult(latestStartId)
         }
@@ -181,14 +165,19 @@ class VideoDownloadService : Service() {
             .addAction(0, getString(R.string.action_pause), pauseIntent)
             .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                FOREGROUND_NOTIF_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(FOREGROUND_NOTIF_ID, notification)
+        val promoted = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    FOREGROUND_NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(FOREGROUND_NOTIF_ID, notification)
+            }
+        }.isSuccess
+        if (!promoted) {
+            runCatching { notificationManager.notify(FOREGROUND_NOTIF_ID, notification) }
         }
     }
 
@@ -234,33 +223,20 @@ class VideoDownloadService : Service() {
         private const val CHANNEL_ID = "tubelite_downloads"
         private const val FOREGROUND_NOTIF_ID = 4101
         private const val COMPLETED_NOTIF_BASE = 5000
-        private const val MAX_CONCURRENT_DOWNLOADS = 2
 
-        private const val ACTION_START_DOWNLOAD = "com.example.tubelite.ACTION_START_DOWNLOAD"
+        private const val ACTION_ENSURE_FOREGROUND = "com.example.tubelite.ACTION_ENSURE_FOREGROUND"
         private const val ACTION_PAUSE_ALL = "com.example.tubelite.ACTION_PAUSE_ALL"
-        private const val EXTRA_VIDEO_ID = "extra_video_id"
-        private const val EXTRA_URL = "extra_url"
         private const val EXTRA_TITLE = "extra_title"
-        private const val EXTRA_CHANNEL = "extra_channel"
-        private const val EXTRA_QUALITY = "extra_quality"
 
-        fun startDownload(
-            context: Context,
-            videoId: String,
-            url: String,
-            title: String,
-            channelName: String,
-            quality: String
-        ) {
+        fun ensureServiceRunning(context: Context, title: String) {
             val intent = Intent(context, VideoDownloadService::class.java).apply {
-                action = ACTION_START_DOWNLOAD
-                putExtra(EXTRA_VIDEO_ID, videoId)
-                putExtra(EXTRA_URL, url)
+                action = ACTION_ENSURE_FOREGROUND
                 putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_CHANNEL, channelName)
-                putExtra(EXTRA_QUALITY, quality)
             }
-            ContextCompat.startForegroundService(context, intent)
+            // Fall back silently if Android blocks FGS start; VideoDownloadManager still completes in-process.
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }
         }
     }
 }

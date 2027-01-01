@@ -14,19 +14,26 @@ import com.example.data.repository.LibraryTab
 import com.example.web.YoutubeUrlHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
@@ -34,17 +41,32 @@ class VideoDownloadManager(
     context: Context,
     private val repository: LibraryRepository
 ) {
+    interface ServiceListener {
+        fun onDownloadNotificationProgress(
+            title: String,
+            progress: Int,
+            downloadedBytes: Long,
+            totalBytes: Long,
+            indeterminate: Boolean
+        )
+        fun onDownloadTaskCompleted(videoId: String, title: String, quality: String)
+        fun onAllDownloadsIdle()
+    }
+
     private val appContext = context.applicationContext
     private val httpClient: OkHttpClient = YoutubeStreamExtractor.defaultHttpClient()
     private val extractor = YoutubeStreamExtractor(httpClient)
     private val webViewFallback = WebViewDownloadFallback(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val concurrencySemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
     private val jobGenerations = ConcurrentHashMap<String, Long>()
     private val generationCounter = AtomicLong(0L)
     private val pausedByUser = ConcurrentHashMap.newKeySet<String>()
     private val cancelledByUser = ConcurrentHashMap.newKeySet<String>()
+    private val serviceListeners = CopyOnWriteArraySet<ServiceListener>()
 
     private class StreamRejectedException(val code: Int, message: String) : IOException(message)
 
@@ -72,6 +94,14 @@ class VideoDownloadManager(
         }
     }
 
+    fun registerServiceListener(listener: ServiceListener) {
+        serviceListeners.add(listener)
+    }
+
+    fun unregisterServiceListener(listener: ServiceListener) {
+        serviceListeners.remove(listener)
+    }
+
     suspend fun probeQualityEstimates(videoId: String): Map<String, QualityEstimate> {
         return withContext(Dispatchers.IO) {
             extractor.probeQualityEstimates(videoId)
@@ -87,30 +117,90 @@ class VideoDownloadManager(
         val videoId = YoutubeUrlHelper.extractVideoId(url) ?: return
         val normalizedUrl = YoutubeUrlHelper.buildWatchUrl(videoId)
         val cleanQuality = quality.ifBlank { repository.getPreferredDownloadQuality() }
+        val cleanTitle = title.ifBlank { "YouTube Video" }
         pausedByUser.remove(videoId)
         cancelledByUser.remove(videoId)
 
-        scope.launch {
+        val generation = generationCounter.incrementAndGet()
+        jobGenerations[videoId] = generation
+
+        // Abort any stuck OkHttp call immediately so old coroutine unblocks without waiting for socket timeout.
+        activeCalls.remove(videoId)?.cancel()
+        val previousJob = activeJobs[videoId]
+        previousJob?.cancel()
+
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            // Wait briefly for any superseded job of the same videoId to release files & semaphore cleanly.
+            if (previousJob != null && previousJob.isActive) {
+                withTimeoutOrNull(1500L) {
+                    runCatching { previousJob.cancelAndJoin() }
+                }
+            }
+
+            if (jobGenerations[videoId] != generation ||
+                pausedByUser.contains(videoId) ||
+                cancelledByUser.contains(videoId)
+            ) {
+                return@launch
+            }
+
             repository.addToDownloads(
                 url = normalizedUrl,
-                title = title,
+                title = cleanTitle,
                 channelName = channelName,
                 quality = cleanQuality,
                 status = VideoEntity.DOWNLOAD_STATUS_QUEUED
             )
-            VideoDownloadService.startDownload(
+
+            VideoDownloadService.ensureServiceRunning(
                 context = appContext,
-                videoId = videoId,
-                url = normalizedUrl,
-                title = title,
-                channelName = channelName,
-                quality = cleanQuality
+                title = cleanTitle
             )
+
+            concurrencySemaphore.withPermit {
+                if (jobGenerations[videoId] != generation ||
+                    pausedByUser.contains(videoId) ||
+                    cancelledByUser.contains(videoId)
+                ) {
+                    return@withPermit
+                }
+                val result = executeDownloadTask(
+                    videoId = videoId,
+                    url = normalizedUrl,
+                    initialTitle = cleanTitle,
+                    initialChannel = channelName,
+                    quality = cleanQuality,
+                    generation = generation,
+                    onNotificationProgress = { curTitle, progress, done, total, indet ->
+                        if (jobGenerations[videoId] == generation) {
+                            serviceListeners.forEach {
+                                it.onDownloadNotificationProgress(curTitle, progress, done, total, indet)
+                            }
+                        }
+                    }
+                )
+                if (result.isSuccess && jobGenerations[videoId] == generation) {
+                    serviceListeners.forEach {
+                        it.onDownloadTaskCompleted(videoId, cleanTitle, cleanQuality)
+                    }
+                }
+            }
         }
+
+        activeJobs[videoId] = job
+        job.invokeOnCompletion {
+            activeJobs.remove(videoId, job)
+            if (activeJobs.isEmpty()) {
+                serviceListeners.forEach { it.onAllDownloadsIdle() }
+            }
+        }
+        job.start()
     }
 
     fun pauseDownload(videoId: String) {
         pausedByUser.add(videoId)
+        generationCounter.incrementAndGet()
+        activeCalls.remove(videoId)?.cancel()
         activeJobs[videoId]?.cancel()
         scope.launch {
             repository.updateDownloadState(videoId, VideoEntity.DOWNLOAD_STATUS_PAUSED, "")
@@ -120,6 +210,8 @@ class VideoDownloadManager(
     fun cancelDownload(videoId: String) {
         cancelledByUser.add(videoId)
         pausedByUser.remove(videoId)
+        generationCounter.incrementAndGet()
+        activeCalls.remove(videoId)?.cancel()
         activeJobs[videoId]?.cancel()
         scope.launch {
             cleanupTempFiles(videoId)
@@ -146,6 +238,7 @@ class VideoDownloadManager(
         val ids = activeJobs.keys().toList()
         ids.forEach { id ->
             cancelledByUser.add(id)
+            activeCalls.remove(id)?.cancel()
             activeJobs[id]?.cancel()
         }
         runCatching {
@@ -169,6 +262,15 @@ class VideoDownloadManager(
         activeJobs.remove(videoId, job)
     }
 
+    private fun ensureCurrentGeneration(videoId: String, generation: Long) {
+        if (jobGenerations[videoId] != generation ||
+            pausedByUser.contains(videoId) ||
+            cancelledByUser.contains(videoId)
+        ) {
+            throw CancellationException("Download superseded, paused, or cancelled")
+        }
+    }
+
     suspend fun executeDownloadTask(
         videoId: String,
         url: String,
@@ -183,6 +285,7 @@ class VideoDownloadManager(
 
         var displayTitle = initialTitle.ifBlank { "YouTube Video" }
         try {
+            ensureCurrentGeneration(videoId, generation)
             onNotificationProgress(displayTitle, 0, 0L, 0L, true)
             repository.updateDownloadProgress(
                 videoId = videoId,
@@ -202,6 +305,7 @@ class VideoDownloadManager(
                 lastError = err as? Exception ?: IOException(err.message ?: "Stream extraction failed", err)
             }.getOrDefault(emptyList())
 
+            ensureCurrentGeneration(videoId, generation)
             val firstMeta = candidatePlans.firstOrNull()
             if (firstMeta != null) {
                 if (firstMeta.title.isNotBlank()) {
@@ -216,15 +320,14 @@ class VideoDownloadManager(
             }
 
             for ((attemptIdx, extracted) in candidatePlans.withIndex()) {
-                if (!coroutineContext.isActive || pausedByUser.contains(videoId) || cancelledByUser.contains(videoId)) {
-                    throw CancellationException("Download paused or cancelled")
-                }
+                ensureCurrentGeneration(videoId, generation)
                 try {
                     completedResult = executeSinglePlan(
                         videoId = videoId,
                         displayTitle = displayTitle,
                         extracted = extracted,
                         resetPartialOnFreshPlan = attemptIdx > 0,
+                        generation = generation,
                         onNotificationProgress = onNotificationProgress
                     )
                     break
@@ -238,9 +341,7 @@ class VideoDownloadManager(
             }
 
             if (completedResult == null) {
-                if (!coroutineContext.isActive || pausedByUser.contains(videoId) || cancelledByUser.contains(videoId)) {
-                    throw CancellationException("Download paused or cancelled")
-                }
+                ensureCurrentGeneration(videoId, generation)
                 cleanupTempFiles(videoId)
                 deleteLocalFilesForVideo(offlineVideosDir, videoId)
                 val targetFile = File(offlineVideosDir, "video_$videoId.mp4")
@@ -251,6 +352,7 @@ class VideoDownloadManager(
                         partFile = partFile,
                         targetFile = targetFile,
                         onMetaDiscovered = { meta ->
+                            if (jobGenerations[videoId] != generation) return@extractAndDownload
                             if (meta.title.isNotBlank()) displayTitle = meta.title
                             repository.updateDownloadMetadata(
                                 videoId = videoId,
@@ -260,13 +362,16 @@ class VideoDownloadManager(
                             )
                         },
                         tryOkHttpDownload = { streamUrl, ua, headers, knownTotal ->
+                            ensureCurrentGeneration(videoId, generation)
                             downloadStreamWithResume(
+                                videoId = videoId,
                                 url = streamUrl,
                                 userAgent = ua,
                                 extraHeaders = headers,
                                 destFile = partFile,
                                 knownTotalBytes = knownTotal,
                                 onBytesProgress = { done, totalBytes ->
+                                    ensureCurrentGeneration(videoId, generation)
                                     val pct = if (totalBytes > 0L) ((done * 100L) / totalBytes).toInt().coerceIn(0, 99) else 0
                                     onNotificationProgress(displayTitle, pct, done, totalBytes, totalBytes <= 0L)
                                     repository.updateDownloadProgress(
@@ -280,6 +385,7 @@ class VideoDownloadManager(
                             )
                         },
                         onProgress = { done, totalBytes ->
+                            if (jobGenerations[videoId] != generation) return@extractAndDownload
                             val pct = if (totalBytes > 0L) ((done * 100L) / totalBytes).toInt().coerceIn(1, 99) else 0
                             onNotificationProgress(displayTitle, pct, done, totalBytes, totalBytes <= 0L)
                             repository.updateDownloadProgress(
@@ -305,6 +411,7 @@ class VideoDownloadManager(
                 }
             }
 
+            ensureCurrentGeneration(videoId, generation)
             val (outputFile, reportedTotalBytes) = completedResult
                 ?: throw (lastError ?: IOException("Unable to download video"))
 
@@ -324,20 +431,18 @@ class VideoDownloadManager(
             Result.success(outputFile)
         } catch (ce: CancellationException) {
             val isCurrentGeneration = jobGenerations[videoId] == generation
-            if (isCurrentGeneration) {
-                if (pausedByUser.contains(videoId)) {
-                    repository.updateDownloadState(videoId, VideoEntity.DOWNLOAD_STATUS_PAUSED, "")
-                } else if (!cancelledByUser.contains(videoId)) {
-                    repository.updateDownloadState(videoId, VideoEntity.DOWNLOAD_STATUS_PAUSED, "")
-                }
+            if (isCurrentGeneration && !cancelledByUser.contains(videoId)) {
+                repository.updateDownloadState(videoId, VideoEntity.DOWNLOAD_STATUS_PAUSED, "")
             }
             throw ce
         } catch (e: Exception) {
-            if (jobGenerations[videoId] == generation) {
+            if (jobGenerations[videoId] == generation && !pausedByUser.contains(videoId) && !cancelledByUser.contains(videoId)) {
                 val msg = e.message?.take(140) ?: "Download failed"
                 repository.updateDownloadState(videoId, VideoEntity.DOWNLOAD_STATUS_FAILED, msg)
             }
             Result.failure(e)
+        } finally {
+            activeCalls.remove(videoId)
         }
     }
 
@@ -346,6 +451,7 @@ class VideoDownloadManager(
         displayTitle: String,
         extracted: ExtractedStreamResult,
         resetPartialOnFreshPlan: Boolean,
+        generation: Long,
         onNotificationProgress: (title: String, progress: Int, downloadedBytes: Long, totalBytes: Long, indeterminate: Boolean) -> Unit
     ): Pair<File, Long> {
         if (resetPartialOnFreshPlan) {
@@ -360,12 +466,14 @@ class VideoDownloadManager(
                 deleteCompanionAudioFiles(offlineVideosDir, videoId)
                 val total = plan.contentLength.coerceAtLeast(0L)
                 val finalBytes = downloadStreamWithResume(
+                    videoId = videoId,
                     url = plan.url,
                     userAgent = extracted.userAgent,
                     extraHeaders = extraHeaders,
                     destFile = partFile,
                     knownTotalBytes = total,
                     onBytesProgress = { done, totalBytes ->
+                        ensureCurrentGeneration(videoId, generation)
                         val pct = if (totalBytes > 0L) ((done * 100L) / totalBytes).toInt().coerceIn(0, 99) else 0
                         onNotificationProgress(displayTitle, pct, done, totalBytes, totalBytes <= 0L)
                         repository.updateDownloadProgress(
@@ -377,14 +485,12 @@ class VideoDownloadManager(
                         )
                     }
                 )
+                ensureCurrentGeneration(videoId, generation)
                 moveFileToTarget(partFile, targetFile)
                 targetFile to finalBytes
             }
 
             is DownloadPlan.AdaptiveSplit -> {
-                // Direct dual-track storage: download audio track first, then video track, and complete
-                // immediately at 100% with ZERO post-download finalizing/muxing. Media3 MergingMediaSource
-                // plays both tracks in lockstep offline.
                 val videoExt = if (plan.isWebm) "webm" else "mp4"
                 val audioExt = if (plan.isWebm) "webm" else "m4a"
                 val targetVideoFile = File(offlineVideosDir, "video_$videoId.$videoExt")
@@ -403,12 +509,14 @@ class VideoDownloadManager(
                         audioDone = 0L
                     }
                     downloadStreamWithResume(
+                        videoId = videoId,
                         url = plan.audioUrl,
                         userAgent = extracted.userAgent,
                         extraHeaders = extraHeaders,
                         destFile = audioPart,
                         knownTotalBytes = plan.audioBytes,
                         onBytesProgress = { done, actualAudioTotal ->
+                            ensureCurrentGeneration(videoId, generation)
                             audioDone = done
                             val combinedTotal = (plan.videoBytes + actualAudioTotal).coerceAtLeast(estTotal)
                             val pct = if (combinedTotal > 0L) ((audioDone * 99L) / combinedTotal).toInt().coerceIn(0, 99) else 5
@@ -422,17 +530,20 @@ class VideoDownloadManager(
                             )
                         }
                     )
+                    ensureCurrentGeneration(videoId, generation)
                     moveFileToTarget(audioPart, targetAudioFile)
                     audioDone = targetAudioFile.length()
                 }
 
                 val finalVideoBytes = downloadStreamWithResume(
+                    videoId = videoId,
                     url = plan.videoUrl,
                     userAgent = extracted.userAgent,
                     extraHeaders = extraHeaders,
                     destFile = videoPart,
                     knownTotalBytes = plan.videoBytes,
                     onBytesProgress = { done, actualVideoTotal ->
+                        ensureCurrentGeneration(videoId, generation)
                         val combinedTotal = (audioDone + actualVideoTotal).coerceAtLeast(audioDone + plan.videoBytes)
                         val combinedDone = audioDone + done
                         val pct = if (combinedTotal > 0L) ((combinedDone * 100L) / combinedTotal).toInt().coerceIn(1, 99) else 50
@@ -446,6 +557,7 @@ class VideoDownloadManager(
                         )
                     }
                 )
+                ensureCurrentGeneration(videoId, generation)
                 moveFileToTarget(videoPart, targetVideoFile)
                 targetVideoFile to (targetAudioFile.length() + finalVideoBytes)
             }
@@ -474,6 +586,7 @@ class VideoDownloadManager(
     }
 
     private suspend fun downloadStreamWithResume(
+        videoId: String,
         url: String,
         userAgent: String,
         extraHeaders: Map<String, String> = emptyMap(),
@@ -507,8 +620,10 @@ class VideoDownloadManager(
                 reqBuilder.header("Range", "bytes=$downloaded-")
             }
 
+            val call = httpClient.newCall(reqBuilder.build())
+            activeCalls[videoId] = call
             try {
-                httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                call.execute().use { resp ->
                     if (resp.code == 416) {
                         if (downloaded > 0L && (totalBytes <= 0L || downloaded >= totalBytes)) {
                             return downloaded
@@ -847,6 +962,8 @@ class VideoDownloadManager(
     }
 
     companion object {
+        private const val MAX_CONCURRENT_DOWNLOADS = 2
+
         fun findCompanionAudioFile(videoFile: File): File? {
             val parent = videoFile.parentFile ?: return null
             val baseName = videoFile.nameWithoutExtension

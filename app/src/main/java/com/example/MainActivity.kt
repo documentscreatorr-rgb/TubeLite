@@ -154,6 +154,8 @@ class MainActivity :
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var isPipReceiverRegistered = false
+    private var lastDbProgressSaveAtMs: Long = 0L
+    private var lastDbProgressVideoKey: String = ""
     private var hasPromptedNotificationPermission = false
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1607,6 +1609,9 @@ class MainActivity :
     private fun showWebViewContent(animate: Boolean) {
         isLibraryVisible = false
         isSubscriptionsVisible = false
+        if (isWebViewAlive && !isWatchExpanded() && !isFullscreen) {
+            binding.webView.onResume()
+        }
         binding.swipeRefreshLayout.isEnabled =
             repository.appSettings.value.swipeRefreshEnabled && !isFullscreen && !isLandscapeWatch && !isWatchExpanded()
 
@@ -1673,6 +1678,9 @@ class MainActivity :
         ensureLibraryFragment(commitNow = true)
         isLibraryVisible = true
         isSubscriptionsVisible = false
+        if (isWebViewAlive && !isVideoPlaying && !isFullscreen) {
+            binding.webView.onPause()
+        }
         hideBrowseLoadingOverlay(animate = false)
         updateLandscapeWatchState()
         if (!isFullscreen && !isLandscapeWatch && !isInPipModeSafe()) {
@@ -1723,6 +1731,9 @@ class MainActivity :
         val subsFragment = ensureSubscriptionsFragment(commitNow = true)
         isSubscriptionsVisible = true
         isLibraryVisible = false
+        if (isWebViewAlive && !isVideoPlaying && !isFullscreen) {
+            binding.webView.onPause()
+        }
         hideBrowseLoadingOverlay(animate = false)
         updateLandscapeWatchState()
         if (!isFullscreen && !isLandscapeWatch && !isInPipModeSafe()) {
@@ -2411,6 +2422,18 @@ class MainActivity :
     }
 
     override fun onPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
+        saveThrottledPlaybackProgress(url, positionSec, durationSec)
+    }
+
+    private fun saveThrottledPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val key = YoutubeUrlHelper.extractVideoId(url) ?: url
+        val nearEnd = durationSec > 10 && positionSec >= durationSec - 6
+        if (!nearEnd && key == lastDbProgressVideoKey && (now - lastDbProgressSaveAtMs) < 10_000L) {
+            return
+        }
+        lastDbProgressVideoKey = key
+        lastDbProgressSaveAtMs = now
         lifecycleScope.launch {
             repository.savePlaybackProgress(url, positionSec, durationSec)
         }
@@ -2539,6 +2562,13 @@ class MainActivity :
             exitFullscreenMode()
         }
         safeEvalJs(adBlockEngine.buildSetMiniPlayerActiveScript(state != WatchPlayerState.HIDDEN))
+        if (isWebViewAlive) {
+            if (state == WatchPlayerState.EXPANDED) {
+                binding.webView.onPause()
+            } else if (!isLibraryVisible && !isSubscriptionsVisible && !isFullscreen) {
+                binding.webView.onResume()
+            }
+        }
         updateLandscapeWatchState()
         updateTopHeaderForUrl(if (isWebViewAlive) binding.webView.url ?: currentVideoUrl else currentVideoUrl)
         applyAppSettingsToUi(repository.appSettings.value)
@@ -2601,9 +2631,7 @@ class MainActivity :
     }
 
     override fun onWatchPlaybackProgress(url: String, positionSec: Int, durationSec: Int) {
-        lifecycleScope.launch {
-            repository.savePlaybackProgress(url, positionSec, durationSec)
-        }
+        saveThrottledPlaybackProgress(url, positionSec, durationSec)
     }
 
     override fun onWatchRendererRecovered() {
@@ -2653,6 +2681,9 @@ class MainActivity :
         showLibraryContent(animate = true)
         (supportFragmentManager.findFragmentByTag(LibraryFragment.TAG) as? LibraryFragment)
             ?.selectTab(tab)
+        if (tab == LibraryTab.DOWNLOADS && !isVideoPlaying && (!isWatchActive() || !watchMiniPlayerController.isPlaying)) {
+            maybeRequestNotificationPermission()
+        }
     }
 
     private fun openSubscriptionsScreen() {
@@ -2681,7 +2712,6 @@ class MainActivity :
             openInOfficialYoutubeApp(url)
             return
         }
-        maybeRequestNotificationPermission()
         (application as TubeLiteApp).downloadManager.enqueueDownload(
             url = url,
             title = title,

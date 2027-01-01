@@ -1932,6 +1932,21 @@ class AdBlockEngine(
               -webkit-user-select: none !important;
               user-select: none !important;
             }
+            /* Reduce GPU overdraw & backdrop blur on Android 7+ / mid-tier devices for smooth playback & lower battery */
+            #cinematics,
+            ytm-ambient-light,
+            .ytm-ambient-mode,
+            [class*="ambient" i] canvas {
+              display: none !important;
+            }
+            ytm-mobile-topbar-renderer,
+            ytm-feed-filter-chip-bar-renderer,
+            .player-controls-overlay,
+            ytm-bottom-sheet-renderer,
+            yt-bottom-sheet-layout {
+              -webkit-backdrop-filter: none !important;
+              backdrop-filter: none !important;
+            }
 
             /* TubeLite Blue YouTube Web & Player Accent Theme (blueish feed/pages/sheets, pure black video player) */
             :root,
@@ -2329,7 +2344,40 @@ class AdBlockEngine(
             'button[aria-label="Dismiss"]'
           ];
 
+          function isShortsRoute() {
+            return (location.pathname || '').startsWith('/shorts');
+          }
+
           function getActivePlayerAndVideo() {
+            if (isShortsRoute()) {
+              const activeReel =
+                document.querySelector('ytm-reel-video-renderer[is-active]') ||
+                document.querySelector('ytm-reel-video-renderer[data-active="true"]');
+              const activePlayer =
+                (activeReel && (activeReel.querySelector('#shorts-player, #movie_player, .html5-video-player') || activeReel)) ||
+                document.querySelector('#shorts-player');
+              let activeVideo = activeReel ? activeReel.querySelector('video') : null;
+              if (!activeVideo) {
+                const videos = document.querySelectorAll('ytm-reel-video-renderer video, #shorts-player video, video');
+                const midY = (window.innerHeight || 640) * 0.5;
+                let bestDist = Infinity;
+                for (let i = 0; i < videos.length; i++) {
+                  const v = videos[i];
+                  if (!v || !v.isConnected) continue;
+                  const r = v.getBoundingClientRect();
+                  if (r.width < 40 || r.height < 40) continue;
+                  const cy = (r.top + r.bottom) * 0.5;
+                  const d = Math.abs(cy - midY);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    activeVideo = v;
+                  }
+                }
+              }
+              if (activePlayer || activeVideo) {
+                return { player: activePlayer || document.querySelector('#movie_player, .html5-video-player'), video: activeVideo };
+              }
+            }
             const player =
               document.querySelector('#movie_player') ||
               document.querySelector('.html5-video-player');
@@ -3244,7 +3292,7 @@ class AdBlockEngine(
             if (!isDedicatedWatchPage() || adWasShowing) return;
             const now = Date.now();
             const fastMode = !!(window.__tlWatchMiniActive || window.__tlPipActive);
-            const minInterval = fastMode ? 480 : 3000;
+            const minInterval = fastMode ? 750 : 8000;
             if (!force && now - lastProgressReportAt < minInterval) return;
             const { player, video } = getActivePlayerAndVideo();
             if (!video || isActiveAdState(player)) return;
@@ -4147,16 +4195,20 @@ class AdBlockEngine(
                     Date.now() < (window.__tlTransitionPauseUntil || 0)) {
                   return;
                 }
-                applyTubeLiteBranding(false);
+                if (brandingDirty) {
+                  applyTubeLiteBranding(false);
+                }
                 dismissSignInPrompts();
                 scanFeedAds();
                 if ((Date.now() - lastOverflowTapAt) < 4800 || activeInjectedMenuBtn) {
                   injectDownloadMenuItem();
                 }
                 handleVideoAdsFast();
-                window.__tubeliteEnforceFeedPlayback();
+                if (!isDedicatedWatchPage()) {
+                  window.__tubeliteEnforceFeedPlayback();
+                }
               });
-            }, isDedicatedWatchPage() ? 650 : 340);
+            }, isDedicatedWatchPage() ? 1100 : 480);
           }
 
           // Notify Android immediately (0ms microtask) on SPA navigation while deferring cosmetic scans.
@@ -4618,10 +4670,10 @@ class AdBlockEngine(
             }
             for (let i = 0; i < nodesToCheck.length; i++) {
               const el = nodesToCheck[i];
-              if (el.matches && el.matches('.ytp-large-play-button, .ytp-play-button, .player-control-play-pause-icon, .icon-button.player-control-play-pause-icon')) {
+              if (el.matches && el.matches('.ytp-large-play-button, .ytp-play-button, .player-control-play-pause-icon, .icon-button.player-control-play-pause-icon, .reel-player-play-button')) {
                 return true;
               }
-              if (el.closest && el.closest('.ytp-large-play-button, .ytp-play-button, .player-control-play-pause-icon, .icon-button.player-control-play-pause-icon')) {
+              if (el.closest && el.closest('.ytp-large-play-button, .ytp-play-button, .player-control-play-pause-icon, .icon-button.player-control-play-pause-icon, .reel-player-play-button')) {
                 return true;
               }
               const tag = (el.tagName || '').toUpperCase();
@@ -4639,6 +4691,30 @@ class AdBlockEngine(
               }
             }
             return false;
+          }
+
+          function isShortsVideoTapSurface(target, path) {
+            if (!isShortsRoute()) return false;
+            const inReel = findInPathOrClosest(
+              target,
+              path,
+              'ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, #shorts-player, ytm-shorts-player, .reel-video-in-sequence, video'
+            );
+            if (!inReel) return false;
+            const nonPlayControl = findInPathOrClosest(
+              target,
+              path,
+              'a[href], ytm-like-button-renderer, ytm-dislike-button-renderer, ytm-comment-button-renderer, ytm-share-button-renderer, ytm-subscribe-button-renderer, ytm-pivot-button-renderer, ytm-menu-renderer, [aria-label*="like" i], [aria-label*="comment" i], [aria-label*="share" i], [aria-label*="subscribe" i], [aria-label*="more" i], [aria-label*="menu" i], [aria-label*="remix" i], [aria-label*="sound" i], [aria-label*="caption" i], input, textarea'
+            );
+            if (nonPlayControl) return false;
+            const btn = findInPathOrClosest(target, path, 'button, [role="button"]');
+            if (btn) {
+              const label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.textContent || '')).trim().toLowerCase();
+              if (label && !label.includes('play') && !label.includes('pause') && !label.includes('resume')) {
+                return false;
+              }
+            }
+            return true;
           }
 
           function findInPathOrClosest(target, path, selector) {
@@ -4739,14 +4815,14 @@ class AdBlockEngine(
               updateScrubberTouchLock(true);
               return;
             }
-            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay, ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, #shorts-player, ytm-shorts-player')) {
               window.__tlLastPlayerTouchAt = Date.now();
               if (isSliderTouchTarget(target, path, e.clientY)) {
                 updateScrubberTouchLock(true);
               }
               if (e.isTrusted === true && isDedicatedWatchPage()) {
                 const { video } = getActivePlayerAndVideo();
-                if (isExplicitPlayPauseButton(target, path)) {
+                if (isExplicitPlayPauseButton(target, path) || isShortsVideoTapSurface(target, path)) {
                   if (video && video.paused) {
                     window.__tlExplicitPlayTapAt = Date.now();
                     userPausedWatchKey = '';
@@ -4821,7 +4897,7 @@ class AdBlockEngine(
             if (findInPathOrClosest(target, path, 'input, textarea, [contenteditable="true"], ytm-comment-renderer, ytm-comment-thread-renderer')) {
               return;
             }
-            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay')) {
+            if (findInPathOrClosest(target, path, '#movie_player, .html5-video-player, #player-container-id, .player-container, ytm-custom-control, .player-controls-overlay, ytm-reel-video-renderer, ytm-reel-player-overlay-renderer, #shorts-player, ytm-shorts-player')) {
               window.__tlLastPlayerTouchAt = Date.now();
               const clickedMinimizeBtn = findInPathOrClosest(
                 target,
@@ -4838,7 +4914,8 @@ class AdBlockEngine(
               }
               if (e.isTrusted === true && isDedicatedWatchPage()) {
                 const nowTap = Date.now();
-                const isExplicitPlayPause = isExplicitPlayPauseButton(target, path);
+                const isExplicitPlayPause = isExplicitPlayPauseButton(target, path) || isShortsVideoTapSurface(target, path);
+                const isShortsSurface = isShortsVideoTapSurface(target, path);
                 const clickedSwitchControl = findInPathOrClosest(
                   target,
                   path,
@@ -4864,13 +4941,24 @@ class AdBlockEngine(
                 } else if (!clickedSwitchControl) {
                   lastUserPlayerTapAt = nowTap;
                 }
-                const { video } = getActivePlayerAndVideo();
+                const { player, video } = getActivePlayerAndVideo();
                 if (isExplicitPlayPause) {
                   if (video && video.paused && !video.ended) {
                     window.__tlExplicitPlayTapAt = Date.now();
                     userPausedWatchKey = '';
                     window.__tlUserPausedWatchKey = '';
                     window.__tlPipUserPaused = false;
+                    if (isShortsSurface) {
+                      const expectedHref = location.href;
+                      setTimeout(() => {
+                        if (location.href !== expectedHref || !isShortsRoute()) return;
+                        if (window.__tlUserPausedWatchKey === expectedHref || userPausedWatchKey === expectedHref) return;
+                        const cur = getActivePlayerAndVideo();
+                        if (cur.video && cur.video.paused && !cur.video.ended) {
+                          playVideoSafely(cur.player || player, cur.video);
+                        }
+                      }, 140);
+                    }
                   } else if (video && !video.ended) {
                     lastExplicitPauseBtnAt = Date.now();
                     seekResumePendingUntil = 0;
@@ -5024,33 +5112,34 @@ class AdBlockEngine(
             }
           }, true);
 
-          // Observe childList and dialog/sheet visibility attribute toggles so settings open/close is caught immediately
+          // Observe structural DOM additions and dialog/sheet visibility attribute toggles without waking JS on progress-bar style/class ticks.
           const observer = new MutationObserver(onRootMutations);
           observer.observe(root, {
             childList: true,
             subtree: true,
             attributes: true,
-            attributeFilter: ['opened', 'open', 'hidden', 'style', 'class', 'aria-hidden', 'aria-expanded']
+            attributeFilter: ['opened', 'open', 'hidden', 'aria-hidden', 'aria-expanded', 'visibility']
           });
 
-          // Lightweight settings-menu & landscape-controls visibility check
+          // Power-efficient settings-menu & landscape-controls visibility check
           setInterval(() => {
             if (document.hidden || !isDedicatedWatchPage()) return;
             const inLandscape = root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement;
-            if (inLandscape) {
+            if (inLandscape && ((Date.now() - lastUserPlayerTapAt) < 8000 || lastControlsVisible === true)) {
               attachControlsObserver();
               reportPlayerControlsVisibility();
             }
-          }, 420);
+          }, 1100);
           setInterval(() => {
             if (document.hidden || !isDedicatedWatchPage()) return;
             const inLandscape = root.getAttribute('data-tubelite-landscape-watch') === 'true' || !!document.fullscreenElement;
-            if (inLandscape || lastVideoMenuOpen === true ||
+            if (lastVideoMenuOpen === true ||
                 (Date.now() - lastUserPlayerTapAt) < 5500 ||
-                (Date.now() - lastOverflowTapAt) < 5500) {
+                (Date.now() - lastOverflowTapAt) < 5500 ||
+                (inLandscape && (Date.now() - menuSurfaceInteractionAt) < 6000)) {
               reportVideoMenuState();
             }
-          }, 850);
+          }, 1250);
           setInterval(() => {
             if (document.hidden) return;
             if (brandingDirty) {
@@ -5058,22 +5147,24 @@ class AdBlockEngine(
             }
             const onWatch = isDedicatedWatchPage();
             if (onWatch) {
-              handleVideoAdsFast();
+              const { video } = getActivePlayerAndVideo();
+              const isPausedIdle = !!(video && video.paused && !adWasShowing && (Date.now() - lastUserPlayerTapAt) > 2500);
+              if (!isPausedIdle) {
+                handleVideoAdsFast();
+                window.__tubeliteApplyPlayerSettings(false);
+                reportVideoMetadata();
+                reportPlaybackState();
+              }
               if ((Date.now() - lastOverflowTapAt) < 4800 || activeInjectedMenuBtn) {
                 injectDownloadMenuItem();
               }
-              window.__tubeliteApplyPlayerSettings(false);
-              reportVideoMetadata();
-              reportPlaybackState();
-              if (lastVideoMenuOpen === true ||
-                  root.getAttribute('data-tubelite-landscape-watch') === 'true' ||
-                  !!document.fullscreenElement) {
+              if (lastVideoMenuOpen === true) {
                 reportVideoMenuState();
               }
             } else {
               window.__tubeliteEnforceFeedPlayback();
             }
-          }, 1500);
+          }, 2500);
 
           window.__tubeliteNavigateSpa = function(targetUrl) {
             try {

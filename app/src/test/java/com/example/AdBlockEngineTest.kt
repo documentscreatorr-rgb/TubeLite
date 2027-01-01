@@ -119,7 +119,7 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains(".bottom-sheet-layout-content-wrapper"))
         assertTrue(watchScript.contains("c3-overlay"))
         assertTrue(watchScript.contains("touch-action: pan-y !important"))
-        assertTrue(watchScript.contains("'hidden', 'style', 'class', 'aria-hidden'"))
+        assertTrue(watchScript.contains("'opened', 'open', 'hidden', 'aria-hidden', 'aria-expanded', 'visibility'"))
         assertTrue(watchScript.contains(".ytp-settings-menu"))
         assertTrue(watchScript.contains("setVideoMenuOpen"))
         assertTrue(watchScript.contains("data-tubelite-native-scrub=\"true\""))
@@ -404,5 +404,28 @@ class AdBlockEngineTest {
         assertTrue(lockOff.contains("removeAttribute('data-tubelite-locked')"))
         assertTrue(lockOff.contains("wakeUpControls"))
         assertTrue(lockOff.contains("__tlReportControlsVisibility"))
+    }
+
+    @Test
+    fun `shorts tap surface resumes paused Shorts and battery CSS disables ambient cinematics and heavy blurs`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        // Shorts pause -> play recovery
+        assertTrue(watchScript.contains("function isShortsRoute()"))
+        assertTrue(watchScript.contains("function isShortsVideoTapSurface(target, path)"))
+        assertTrue(watchScript.contains("ytm-reel-video-renderer"))
+        assertTrue(watchScript.contains("const isShortsSurface = isShortsVideoTapSurface(target, path);"))
+        assertTrue(watchScript.contains("if (location.href !== expectedHref || !isShortsRoute()) return;"))
+
+        // Android 7+ smoothness & battery savings: no ambient #cinematics / backdrop-filter blur / heavy root attr scans
+        assertTrue(watchScript.contains("#cinematics,"))
+        assertTrue(watchScript.contains("backdrop-filter: none !important;"))
+        assertFalse(watchScript.contains("attributeFilter: ['childList'") )
+        assertTrue(watchScript.contains("attributeFilter: ['opened', 'open', 'hidden', 'aria-hidden', 'aria-expanded', 'visibility']"))
     }
 }

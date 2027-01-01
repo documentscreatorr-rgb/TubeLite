@@ -1891,7 +1891,7 @@ class WatchMiniPlayerController(
         val url = activeVideoUrl
         if (url.isBlank() || currentTimeSec < 1) return
         val now = System.currentTimeMillis()
-        if (!force && now - lastProgressSaveAtMs < 4000L) return
+        if (!force && now - lastProgressSaveAtMs < 10_000L) return
         lastProgressSaveAtMs = now
         host.onWatchPlaybackProgress(url, currentTimeSec, durationSec)
     }

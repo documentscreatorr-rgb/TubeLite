@@ -1117,4 +1117,72 @@ class ExampleRobolectricTest {
 
         offlineController.pause().stop().destroy()
     }
+
+    @Test
+    fun `offline player applies display cutout margins to zoom container so video stays below punch hole`() {
+        val offlineController = Robolectric.buildActivity(
+            com.example.ui.player.OfflinePlayerActivity::class.java,
+            com.example.ui.player.OfflinePlayerActivity.createIntent(
+                ApplicationProvider.getApplicationContext(),
+                "cutout_test_id"
+            )
+        ).setup()
+        val activity = offlineController.get()
+        val root = activity.findViewById<View>(R.id.offlinePlayerRoot)
+        val zoomContainer = activity.findViewById<View>(R.id.offlineZoomContainer)
+
+        val simulatedInsets = androidx.core.view.WindowInsetsCompat.Builder()
+            .setInsets(
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout(),
+                androidx.core.graphics.Insets.of(48, 84, 0, 0)
+            )
+            .setInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars(),
+                androidx.core.graphics.Insets.of(0, 84, 0, 32)
+            )
+            .build()
+
+        androidx.core.view.ViewCompat.dispatchApplyWindowInsets(root, simulatedInsets)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val lp = zoomContainer.layoutParams as android.view.ViewGroup.MarginLayoutParams
+        assertEquals(48, lp.leftMargin)
+        assertEquals(84, lp.topMargin)
+        assertEquals(0, lp.rightMargin)
+        assertEquals(0, lp.bottomMargin)
+
+        offlineController.pause().stop().destroy()
+    }
+
+    @Test
+    fun `download manager allows immediate retry without prior cancel and service helper is crash safe`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as TubeLiteApp
+        val testUrl = "https://m.youtube.com/watch?v=retryTest999"
+
+        // Calling enqueueDownload repeatedly without cancelDownload must cleanly increment generation without throwing
+        app.downloadManager.enqueueDownload(
+            url = testUrl,
+            title = "Retry Test Video",
+            channelName = "Channel",
+            quality = "720p"
+        )
+        app.downloadManager.enqueueDownload(
+            url = testUrl,
+            title = "Retry Test Video",
+            channelName = "Channel",
+            quality = "360p"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Starting the download foreground service helper should succeed safely
+        com.example.download.VideoDownloadService.ensureServiceRunning(context, "Retry Test Video")
+        val startedIntent = Shadows.shadowOf(app).nextStartedService
+        assertEquals(
+            com.example.download.VideoDownloadService::class.java.name,
+            startedIntent?.component?.className
+        )
+
+        app.downloadManager.cancelDownload("retryTest999")
+    }
 }

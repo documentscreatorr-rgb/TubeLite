@@ -3,11 +3,13 @@ package com.example.download
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -18,11 +20,15 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.adblock.AdBlockEngine
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -82,6 +88,7 @@ class WebViewDownloadFallback(
         val bytesWritten = AtomicLong(0L)
         val totalBytesRef = AtomicLong(0L)
         val lastProgressEmitMs = AtomicLong(0L)
+        val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         var webView: WebView? = null
         var webUa = WebSettings.getDefaultUserAgent(appContext)
@@ -179,11 +186,10 @@ class WebViewDownloadFallback(
                 }
                 val now = System.currentTimeMillis()
                 val prev = lastProgressEmitMs.get()
-                if (now - prev >= 260L && lastProgressEmitMs.compareAndSet(prev, now)) {
-                    runCatching {
-                        kotlinx.coroutines.runBlocking {
-                            onProgress(writtenNow, totalBytesRef.get())
-                        }
+                if (now - prev >= 300L && lastProgressEmitMs.compareAndSet(prev, now)) {
+                    val totalSnap = totalBytesRef.get()
+                    progressScope.launch {
+                        runCatching { onProgress(writtenNow, totalSnap) }
                     }
                 }
             }
@@ -232,11 +238,18 @@ class WebViewDownloadFallback(
 
                 val wv = WebView(appContext)
                 webView = wv
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    runCatching {
+                        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, false)
+                    }
+                }
                 cm.setAcceptThirdPartyCookies(wv, true)
                 wv.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     mediaPlaybackRequiresUserGesture = false
+                    loadsImagesAutomatically = false
+                    blockNetworkImage = true
                     allowFileAccess = false
                     allowContentAccess = true
                     cacheMode = WebSettings.LOAD_DEFAULT
@@ -303,6 +316,29 @@ class WebViewDownloadFallback(
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         view?.evaluateJavascript(buildProbeVideoScript(), null)
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        aborted.set(true)
+                        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                        if (!capturedDeferred.isCompleted) {
+                            capturedDeferred.completeExceptionally(
+                                IOException("Download helper WebView renderer closed")
+                            )
+                        }
+                        if (!fetchDoneDeferred.isCompleted) {
+                            fetchDoneDeferred.complete(
+                                Result.failure(IOException("Download helper WebView renderer closed"))
+                            )
+                        }
+                        runCatching { view?.destroy() }
+                        if (webView === view) {
+                            webView = null
+                        }
+                        return true
                     }
                 }
 
@@ -385,6 +421,7 @@ class WebViewDownloadFallback(
         } finally {
             cancelRegistration?.dispose()
             aborted.set(true)
+            progressScope.cancel()
             synchronized(bridgeOutputLock) {
                 runCatching { bufferedOut?.close() }
                 bufferedOut = null
@@ -479,27 +516,6 @@ class WebViewDownloadFallback(
                 if (v) {
                   v.muted = true;
                   v.volume = 0;
-                  if (v.paused && !isAd && !window.__tlPlayTried) {
-                    window.__tlPlayTried = true;
-                    try { var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch(_) {}
-                    try {
-                      if (!v.currentSrc && !v.src) {
-                        var playBtn = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label*="Play"]');
-                        if (playBtn) playBtn.click();
-                      }
-                    } catch(_) {}
-                  }
-                } else if (!isAd && !window.__tlPlayTried) {
-                  window.__tlPlayTried = true;
-                  try {
-                    var btn = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label*="Play"]');
-                    if (btn) btn.click();
-                  } catch(_) {}
-                }
-                if (isAd) {
-                  var skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button');
-                  if (skipBtn) try { skipBtn.click(); } catch(_) {}
-                  return;
                 }
                 var title = '';
                 var author = '';
@@ -538,10 +554,39 @@ class WebViewDownloadFallback(
                   }
                 }
                 if (cand && window.$JS_BRIDGE_NAME) {
-                  if (v && !v.paused) try { v.pause(); } catch(_) {}
+                  if (v) {
+                    try {
+                      if (!v.paused) v.pause();
+                      v.removeAttribute('src');
+                      v.load();
+                    } catch(_) {}
+                  }
                   window.$JS_BRIDGE_NAME.onCapturedUrl(cand, title, author, duration);
+                  return;
                 } else if ((title || author || duration > 0) && window.$JS_BRIDGE_NAME) {
                   window.$JS_BRIDGE_NAME.onMetaUpdate(title, author, duration);
+                }
+
+                if (isAd) {
+                  var skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button');
+                  if (skipBtn) try { skipBtn.click(); } catch(_) {}
+                  return;
+                }
+                if (v && v.paused && !window.__tlPlayTried) {
+                  window.__tlPlayTried = true;
+                  try { var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch(_) {}
+                  try {
+                    if (!v.currentSrc && !v.src) {
+                      var playBtn = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label*="Play"]');
+                      if (playBtn) playBtn.click();
+                    }
+                  } catch(_) {}
+                } else if (!v && !window.__tlPlayTried) {
+                  window.__tlPlayTried = true;
+                  try {
+                    var btn = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label*="Play"]');
+                    if (btn) btn.click();
+                  } catch(_) {}
                 }
               } catch (e) {}
             })();

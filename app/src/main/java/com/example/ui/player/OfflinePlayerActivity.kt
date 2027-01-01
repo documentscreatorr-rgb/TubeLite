@@ -4,13 +4,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.SeekBar
@@ -22,6 +26,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
@@ -29,6 +34,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -61,20 +67,35 @@ class OfflinePlayerActivity : AppCompatActivity() {
     private var isLandscape = false
     private var currentSpeedIndex = 1 // 1.0x
     private var hasAppliedInitialSeek = false
+    private var lastDbPersistAtMs = 0L
 
     private val autoHideControlsRunnable = Runnable { setControlsVisible(false) }
     private val autoHideUnlockRunnable = Runnable { binding.btnUnlockOffline.isVisible = false }
     private val progressTicker = object : Runnable {
         override fun run() {
-            updateProgressUi()
-            persistProgressSnapshot()
-            handler.postDelayed(this, PROGRESS_TICK_MS)
+            val exo = player ?: return
+            if (controlsVisible) {
+                updateProgressUi()
+            }
+            val now = SystemClock.uptimeMillis()
+            if (now - lastDbPersistAtMs >= DB_PERSIST_INTERVAL_MS) {
+                persistProgressSnapshot()
+            }
+            if (exo.isPlaying) {
+                handler.postDelayed(this, PROGRESS_TICK_MS)
+            }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         binding = ActivityOfflinePlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -91,12 +112,20 @@ class OfflinePlayerActivity : AppCompatActivity() {
     }
 
     private fun applySystemBarInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(binding.controlsOverlay) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.offlinePlayerRoot) { _, windowInsets ->
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            // Keep Zoom-to-Fill & video viewport strictly below/clear of the punch-hole camera cutout.
+            binding.offlineZoomContainer.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                leftMargin = cutout.left
+                topMargin = cutout.top
+                rightMargin = cutout.right
+                bottomMargin = cutout.bottom
+            }
             if (isLandscape) {
-                view.updatePadding(left = bars.left, right = bars.right, top = 0, bottom = 0)
+                binding.controlsOverlay.updatePadding(left = bars.left, right = bars.right, top = cutout.top, bottom = cutout.bottom)
             } else {
-                view.updatePadding(left = bars.left, right = bars.right, top = bars.top, bottom = bars.bottom)
+                binding.controlsOverlay.updatePadding(left = bars.left, right = bars.right, top = bars.top, bottom = bars.bottom)
             }
             windowInsets
         }
@@ -115,7 +144,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
         binding.btnFullscreen.setImageResource(
             if (isLandscape) R.drawable.ic_fullscreen_exit else R.drawable.ic_expand
         )
-        ViewCompat.requestApplyInsets(binding.controlsOverlay)
+        ViewCompat.requestApplyInsets(binding.offlinePlayerRoot)
     }
 
     private fun setupControls() {
@@ -504,7 +533,18 @@ class OfflinePlayerActivity : AppCompatActivity() {
         releasePlayer()
         val videoFile = File(entity.localFilePath)
         val companionAudio = VideoDownloadManager.findCompanionAudioFile(videoFile)
-        val exo = ExoPlayer.Builder(this).build().also { instance ->
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                10_000,
+                25_000,
+                1_200,
+                2_500
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        val exo = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
+            .build().also { instance ->
             player = instance
             binding.playerView.player = instance
             instance.setPlaybackSpeed(SPEED_STEPS[currentSpeedIndex])
@@ -534,8 +574,13 @@ class OfflinePlayerActivity : AppCompatActivity() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     syncPlayPauseIcon()
                     updateKeepScreenOn(isPlaying)
+                    handler.removeCallbacks(progressTicker)
                     if (isPlaying) {
+                        handler.post(progressTicker)
                         scheduleControlsAutoHide()
+                    } else {
+                        updateProgressUi()
+                        persistProgressSnapshot()
                     }
                 }
 
@@ -615,6 +660,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
         binding.controlsOverlay.isVisible = visible
         handler.removeCallbacks(autoHideControlsRunnable)
         if (visible) {
+            updateProgressUi()
             scheduleControlsAutoHide()
         }
     }
@@ -681,6 +727,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
     private fun persistProgressSnapshot(forceCompleted: Boolean = false) {
         val exo = player ?: return
         val id = currentVideo?.videoId ?: return
+        lastDbPersistAtMs = SystemClock.uptimeMillis()
         val durSec = (exo.duration / 1000L).toInt().coerceAtLeast(0)
         val posSec = if (forceCompleted && durSec > 0) durSec else (exo.currentPosition / 1000L).toInt().coerceAtLeast(0)
         lifecycleScope.launch {
@@ -722,7 +769,12 @@ class OfflinePlayerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        handler.post(progressTicker)
+        if (player?.isPlaying == true) {
+            handler.removeCallbacks(progressTicker)
+            handler.post(progressTicker)
+        } else {
+            updateProgressUi()
+        }
     }
 
     override fun onPause() {
@@ -760,6 +812,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_VIDEO_ID = "extra_video_id"
         private const val PROGRESS_TICK_MS = 1000L
+        private const val DB_PERSIST_INTERVAL_MS = 12_000L
         private val SPEED_STEPS = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
         fun createIntent(context: Context, videoId: String): Intent {
