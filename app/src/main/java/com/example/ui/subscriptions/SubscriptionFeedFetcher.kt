@@ -72,14 +72,19 @@ object SubscriptionFeedFetcher {
             .sortedByDescending { it.publishedAtMillis }
     }
 
-    private fun fetchChannelFeed(
+    private suspend fun fetchChannelFeed(
         channel: ChannelEntity,
         repository: LibraryRepository
     ): List<SubscriptionVideoItem> {
         val channelId = resolveChannelId(channel, repository) ?: return emptyList()
         val feedUrl = "https://www.youtube.com/feeds/videos.xml?channel_id=$channelId"
         val xml = httpGet(feedUrl) ?: return emptyList()
-        return parseAtomFeed(xml, channel)
+        val items = parseAtomFeed(xml, channel)
+        val resolvedName = items.firstOrNull()?.channelName.orEmpty()
+        if (resolvedName.isNotBlank() && !resolvedName.equals("YouTube Channel", ignoreCase = true)) {
+            runCatching { repository.updateChannelNameIfPlaceholder(channel.channelKey, resolvedName) }
+        }
+        return items
     }
 
     private fun resolveChannelId(
@@ -198,11 +203,19 @@ object SubscriptionFeedFetcher {
                             val resolvedThumb = thumbnailUrl.ifBlank {
                                 YoutubeUrlHelper.buildThumbnailUrl(cleanId)
                             }
+                            val resolvedChannelName = authorName.trim()
+                                .takeIf {
+                                    it.isNotBlank() && (
+                                        channel.channelName.isBlank() ||
+                                            channel.channelName.equals("YouTube Channel", ignoreCase = true) ||
+                                            channel.channelName.startsWith("@")
+                                        )
+                                } ?: channel.channelName.ifBlank { authorName.trim() }
                             items.add(
                                 SubscriptionVideoItem(
                                     videoId = cleanId,
                                     title = title.trim().ifBlank { "YouTube Video" },
-                                    channelName = channel.channelName.ifBlank { authorName.trim() },
+                                    channelName = resolvedChannelName,
                                     channelKey = channel.channelKey,
                                     channelUrl = channel.channelUrl,
                                     channelAvatarUrl = channel.avatarUrl,

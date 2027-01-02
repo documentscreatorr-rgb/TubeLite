@@ -95,6 +95,18 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         }
     }
 
+    private fun isDownInBottomScrubberZone(): Boolean {
+        val w = width.coerceAtLeast(1).toFloat()
+        val h = height.coerceAtLeast(1).toFloat()
+        return if (landscapeGesturesEnabled) {
+            downY >= h * 0.58f
+        } else {
+            val videoPlayerBandBottom = (w * 0.5625f).coerceAtMost(h * 0.55f)
+            val scrubberPad = 48f * resources.displayMetrics.density
+            downY in (videoPlayerBandBottom * 0.56f)..(videoPlayerBandBottom + scrubberPad)
+        }
+    }
+
     private fun isPanUnlocked(): Boolean {
         return zoomEnabled && currentScaleProvider() > (fillScaleProvider() + PAN_UNLOCK_EPSILON)
     }
@@ -154,6 +166,7 @@ class ZoomableFrameLayout @JvmOverloads constructor(
         childRequestedDisallow = disallowIntercept
         if (disallowIntercept &&
             !childScrubberTouchActive &&
+            !isDownInBottomScrubberZone() &&
             isDownInGestureBand() &&
             (zoomEnabled || landscapeGesturesEnabled || portraitMinimizeEnabled || seekGestureEnabled)
         ) {
@@ -227,7 +240,10 @@ class ZoomableFrameLayout @JvmOverloads constructor(
             lastGestureY = ev.y
         }
 
-        if ((childScrubberTouchActive || (childRequestedDisallow && !isDownInGestureBand())) && ev.pointerCount == 1) {
+        if ((childScrubberTouchActive ||
+                (ev.pointerCount == 1 && isDownInBottomScrubberZone()) ||
+                (childRequestedDisallow && !isDownInGestureBand())) && ev.pointerCount == 1
+        ) {
             finalizeInterruptedMode()
             recycleVelocityTracker()
             return false

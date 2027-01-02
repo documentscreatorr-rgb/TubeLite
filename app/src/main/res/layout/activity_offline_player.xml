@@ -183,7 +183,7 @@
                 android:id="@+id/btnPlayPause"
                 android:layout_width="68dp"
                 android:layout_height="68dp"
-                android:background="@drawable/bg_lock_button"
+                android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_play_pause"
                 android:padding="16dp"
                 android:scaleType="fitCenter"

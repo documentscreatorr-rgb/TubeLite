@@ -509,4 +509,62 @@ class AdBlockEngineTest {
         assertTrue(browseScript.contains("closeOpenBottomSheet()"))
         assertTrue(browseScript.contains("isCardMenu && bridgeHasCardMenu"))
     }
+
+    @Test
+    fun `pale dark-blue palette, transparent play-pause button, and chaptered blue progress bar remain active`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val darkDocStart = engine.buildDocumentStartAdBlockScript(
+            initialAdBlockEnabled = true,
+            isWatchContainer = true,
+            initialPlaybackInFeeds = false,
+            isDarkTheme = true
+        )
+        val darkWatchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        assertTrue(darkDocStart.contains("#0E1520"))
+        assertTrue(darkDocStart.contains("#141E2C"))
+        assertTrue(darkWatchScript.contains("#0E1520"))
+        assertTrue(darkDocStart.contains("YTM-CUSTOM-CONTROL"))
+        assertTrue(darkWatchScript.contains(".player-control-play-pause-icon svg circle[fill*=\"rgba\"]"))
+        assertTrue(darkWatchScript.contains(".ytChapteredProgressBarChapteredPlayerBarFill"))
+        assertTrue(darkWatchScript.contains("#ff2791"))
+        assertTrue(darkWatchScript.contains("--yt-spec-themed-red: #0D6EFD !important;"))
+    }
+
+    @Test
+    fun `smooth online bar scrubber, download playback protection, subscribe sync, and persistent Not Interested are wired`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val docStart = engine.buildDocumentStartAdBlockScript(
+            initialAdBlockEnabled = true,
+            isWatchContainer = true,
+            initialPlaybackInFeeds = false,
+            isDarkTheme = true
+        )
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+        val protectScript = engine.buildProtectWatchPlaybackScript(9000L)
+
+        assertTrue(watchScript.contains("findFullProgressBarHost"))
+        assertTrue(watchScript.contains("renderOnlineScrubHud"))
+        assertTrue(watchScript.contains("commitBarScrub"))
+        assertTrue(watchScript.contains("const minInterval = fastMode ? 750 : 1500;"))
+
+        assertTrue(docStart.contains("__tlProtectPlaybackUntil"))
+        assertTrue(watchScript.contains("__tubeliteProtectPlayback"))
+        assertTrue(watchScript.contains("actionProtected"))
+        assertTrue(protectScript.contains("window.__tubeliteProtectPlayback(9000)"))
+
+        assertTrue(watchScript.contains("subscribe-button-view-model button"))
+        assertFalse(watchScript.contains("return { name: name || 'YouTube Channel'"))
+        assertTrue(watchScript.contains("const currentSig = ver + ':' + (meta.videoId || '') + ':'"))
+        assertTrue(watchScript.contains("__tl_ni_profile"))
+        assertTrue(watchScript.contains("hideCardAndGridWrapper"))
+    }
 }

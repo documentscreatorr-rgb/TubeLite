@@ -1371,6 +1371,9 @@ class MainActivity :
             repository.subscriptionsFlow.collectLatest { channels ->
                 subscribedChannelKeys = channels.map { it.channelKey }
                 syncSubscriptionsToWebView()
+                if (::watchMiniPlayerController.isInitialized) {
+                    watchMiniPlayerController.syncSubscriptions()
+                }
             }
         }
         lifecycleScope.launch {
@@ -2363,11 +2366,20 @@ class MainActivity :
         }
     }
 
+    private fun protectActivePlaybackForDownload() {
+        if (isWatchActive()) {
+            watchMiniPlayerController.protectPlaybackForAction(11000L)
+        } else if (isWebViewAlive && isVideoPlaying) {
+            safeEvalJs(adBlockEngine.buildProtectWatchPlaybackScript(11000L))
+        }
+    }
+
     private fun showDownloadQualitySheet(url: String, title: String, channelName: String) {
         if (!YoutubeUrlHelper.isWatchableVideoUrl(url)) {
             showSnackbar(getString(R.string.msg_no_active_video))
             return
         }
+        protectActivePlaybackForDownload()
         if (supportFragmentManager.findFragmentByTag(DownloadQualityBottomSheet.TAG) == null) {
             DownloadQualityBottomSheet.newInstance(url, title, channelName)
                 .show(supportFragmentManager, DownloadQualityBottomSheet.TAG)
@@ -2558,14 +2570,22 @@ class MainActivity :
 
     override fun onSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) {
         lifecycleScope.launch {
-            val resolvedName = channelName.ifBlank { currentVideoChannel }.ifBlank { "YouTube Channel" }
+            val cleanInput = channelName.takeUnless { it.equals("YouTube Channel", ignoreCase = true) }.orEmpty()
+            val handleFallback = runCatching {
+                Uri.parse(channelUrl).pathSegments.firstOrNull { it.startsWith("@") }
+            }.getOrNull().orEmpty()
+            val resolvedName = cleanInput
+                .ifBlank { watchMiniPlayerController.activeVideoChannel.takeIf { isWatchActive() }.orEmpty() }
+                .ifBlank { currentVideoChannel }
+                .ifBlank { handleFallback }
+                .ifBlank { "YouTube Channel" }
             val subscribed = repository.toggleSubscription(resolvedName, channelUrl, avatarUrl)
             val msg = getString(
                 if (subscribed) R.string.msg_subscribed_channel else R.string.msg_unsubscribed_channel,
                 resolvedName
             )
             val snackbar = Snackbar.make(binding.rootContainer, msg, Snackbar.LENGTH_LONG)
-            if (binding.bottomNavigation.isVisible) {
+            if (binding.bottomNavigation.isVisible && !isWatchExpanded()) {
                 snackbar.setAnchorView(binding.bottomNavigation)
             }
             if (subscribed) {
@@ -2851,6 +2871,7 @@ class MainActivity :
             openInOfficialYoutubeApp(url)
             return
         }
+        protectActivePlaybackForDownload()
         (application as TubeLiteApp).downloadManager.enqueueDownload(
             url = url,
             title = title,

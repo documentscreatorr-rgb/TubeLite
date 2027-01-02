@@ -483,8 +483,20 @@ class WebViewDownloadFallback(
               try { delete window.ManagedMediaSource; } catch (e) { try { window.ManagedMediaSource = undefined; } catch(_) {} }
               try { delete window.WebKitMediaSource; } catch (e) { try { window.WebKitMediaSource = undefined; } catch(_) {} }
               try {
+                var noopAudio = function() {
+                  return { state: 'suspended', resume: function() { return Promise.resolve(); }, close: function() { return Promise.resolve(); }, createGain: function() { return { gain: { value: 0 }, connect: function() {} }; }, destination: {} };
+                };
+                if (window.AudioContext) window.AudioContext = noopAudio;
+                if (window.webkitAudioContext) window.webkitAudioContext = noopAudio;
+              } catch (e) {}
+              try {
                 if (!window.__tlSrcHooked && typeof HTMLMediaElement !== 'undefined') {
                   window.__tlSrcHooked = true;
+                  var origPlay = HTMLMediaElement.prototype.play;
+                  HTMLMediaElement.prototype.play = function() {
+                    try { this.muted = true; this.volume = 0; } catch(_) {}
+                    return origPlay.apply(this, arguments);
+                  };
                   var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
                   if (desc && desc.set) {
                     Object.defineProperty(HTMLMediaElement.prototype, 'src', {
@@ -510,6 +522,7 @@ class WebViewDownloadFallback(
         private fun buildProbeVideoScript(): String = """
             (function() {
               try {
+                window.__tlProbeCount = (window.__tlProbeCount || 0) + 1;
                 var mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
                 var isAd = !!(mp && mp.classList && mp.classList.contains('ad-showing'));
                 var v = document.querySelector('video');
@@ -520,12 +533,24 @@ class WebViewDownloadFallback(
                 var title = '';
                 var author = '';
                 var duration = 0;
+                var pr = null;
                 try {
-                  if (mp && typeof mp.getVideoData === 'function') {
-                    var vd = mp.getVideoData();
-                    if (vd) { title = vd.title || ''; author = vd.author || ''; }
+                  if (mp && typeof mp.getPlayerResponse === 'function') {
+                    pr = mp.getPlayerResponse();
                   }
-                  if (mp && typeof mp.getDuration === 'function') {
+                  if (!pr && window.ytInitialPlayerResponse) {
+                    pr = window.ytInitialPlayerResponse;
+                  }
+                  if (pr && pr.videoDetails) {
+                    title = pr.videoDetails.title || title;
+                    author = pr.videoDetails.author || author;
+                    duration = Math.floor(Number(pr.videoDetails.lengthSeconds) || 0) || duration;
+                  }
+                  if ((!title || !author) && mp && typeof mp.getVideoData === 'function') {
+                    var vd = mp.getVideoData();
+                    if (vd) { title = title || vd.title || ''; author = author || vd.author || ''; }
+                  }
+                  if (!duration && mp && typeof mp.getDuration === 'function') {
                     duration = Math.floor(mp.getDuration() || 0);
                   }
                   if (!duration && v && v.duration && isFinite(v.duration)) {
@@ -534,24 +559,21 @@ class WebViewDownloadFallback(
                 } catch(_) {}
 
                 var cand = '';
-                if (v) {
+                if (pr && pr.streamingData && pr.streamingData.formats && pr.streamingData.formats.length) {
+                  var fmts = pr.streamingData.formats;
+                  for (var i = 0; i < fmts.length; i++) {
+                    if (fmts[i] && typeof fmts[i].url === 'string' && fmts[i].url.indexOf('googlevideo.com/videoplayback') >= 0) {
+                      cand = fmts[i].url;
+                      break;
+                    }
+                  }
+                }
+                if (!cand && v) {
                   var s = v.currentSrc || v.src || '';
                   if (s.indexOf('googlevideo.com/videoplayback') >= 0) cand = s;
                 }
                 if (!cand && window.__tlLastCapturedSrc) {
                   cand = window.__tlLastCapturedSrc;
-                }
-                if (!cand && mp && typeof mp.getPlayerResponse === 'function') {
-                  var pr = mp.getPlayerResponse();
-                  var fmts = pr && pr.streamingData && pr.streamingData.formats;
-                  if (fmts && fmts.length) {
-                    for (var i = 0; i < fmts.length; i++) {
-                      if (fmts[i] && typeof fmts[i].url === 'string' && fmts[i].url.indexOf('googlevideo.com/videoplayback') >= 0) {
-                        cand = fmts[i].url;
-                        break;
-                      }
-                    }
-                  }
                 }
                 if (cand && window.$JS_BRIDGE_NAME) {
                   if (v) {
@@ -572,20 +594,16 @@ class WebViewDownloadFallback(
                   if (skipBtn) try { skipBtn.click(); } catch(_) {}
                   return;
                 }
-                if (v && v.paused && !window.__tlPlayTried) {
+                if (window.__tlProbeCount >= 3 && !window.__tlPlayTried) {
                   window.__tlPlayTried = true;
-                  try { var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch(_) {}
+                  if (v && v.paused) {
+                    try { v.muted = true; v.volume = 0; var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch(_) {}
+                  }
                   try {
-                    if (!v.currentSrc && !v.src) {
+                    if (!v || (!v.currentSrc && !v.src)) {
                       var playBtn = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label*="Play"]');
                       if (playBtn) playBtn.click();
                     }
-                  } catch(_) {}
-                } else if (!v && !window.__tlPlayTried) {
-                  window.__tlPlayTried = true;
-                  try {
-                    var btn = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label*="Play"]');
-                    if (btn) btn.click();
                   } catch(_) {}
                 }
               } catch (e) {}

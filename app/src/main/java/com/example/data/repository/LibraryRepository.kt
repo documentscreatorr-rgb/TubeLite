@@ -598,7 +598,13 @@ class LibraryRepository(
         channelUrl: String,
         avatarUrl: String
     ): Boolean {
-        val cleanName = channelName.trim().ifBlank { "YouTube Channel" }
+        val cleanCandidate = channelName.trim()
+            .takeUnless { it.equals("YouTube Channel", ignoreCase = true) }
+            .orEmpty()
+        val handleFromUrl = runCatching {
+            Uri.parse(channelUrl.trim()).pathSegments.firstOrNull { it.startsWith("@") }
+        }.getOrNull().orEmpty()
+        val cleanName = cleanCandidate.ifBlank { handleFromUrl }.ifBlank { "YouTube Channel" }
         val normalizedUrl = sanitizeChannelUrl(channelUrl, cleanName)
         val key = normalizeChannelKey(cleanName, normalizedUrl)
         if (key.isBlank()) return false
@@ -618,6 +624,18 @@ class LibraryRepository(
                 )
             )
             true
+        }
+    }
+
+    suspend fun updateChannelNameIfPlaceholder(channelKey: String, realName: String) {
+        val trimmed = realName.trim()
+        if (trimmed.isBlank() || trimmed.equals("YouTube Channel", ignoreCase = true)) return
+        val existing = channelDao.getByKey(channelKey) ?: return
+        if (existing.channelName.isBlank() ||
+            existing.channelName.equals("YouTube Channel", ignoreCase = true) ||
+            existing.channelName.startsWith("@")
+        ) {
+            channelDao.upsert(existing.copy(channelName = trimmed))
         }
     }
 

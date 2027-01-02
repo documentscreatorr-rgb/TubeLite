@@ -185,11 +185,11 @@ class LandscapeGestureController(
 
     private fun recomputeSeekTarget(): Int {
         val fullSweepSec = when {
-            seekDurationSec in 1..60 -> maxOf(10f, seekDurationSec * 0.40f)
-            seekDurationSec in 61..300 -> 24f
-            seekDurationSec in 301..1200 -> 36f
-            seekDurationSec > 1200 -> 45f
-            else -> 20f
+            seekDurationSec in 1..60 -> maxOf(8f, seekDurationSec * 0.30f)
+            seekDurationSec in 61..300 -> 16f
+            seekDurationSec in 301..1200 -> 22f
+            seekDurationSec > 1200 -> 28f
+            else -> 15f
         }
         val rawDelta = (seekLastDxNorm * fullSweepSec).roundToInt()
         val maxSec = when {

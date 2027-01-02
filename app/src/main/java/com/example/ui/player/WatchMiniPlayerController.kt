@@ -170,6 +170,7 @@ class WatchMiniPlayerController(
     private var ignoreProgressUntilMs = 0L
     private var openedVideoAtMs = 0L
     private var lastManualSeekAtMs = 0L
+    private var protectPlaybackUntilMs = 0L
     private var isNativeScrubbing = false
     private var lastSurfaceBgColor: Int = 0
     private var lastAppliedLandscapeWatch: Boolean? = null
@@ -824,11 +825,25 @@ class WatchMiniPlayerController(
         safeEvalJs(adBlockEngine.buildSetPipModeScript(true))
     }
 
+    fun protectPlaybackForAction(durationMs: Long = 9500L) {
+        if (!isActive || !isWebViewAlive || userPaused) return
+        val until = android.os.SystemClock.uptimeMillis() + durationMs.coerceIn(1000L, 20000L)
+        if (until > protectPlaybackUntilMs) {
+            protectPlaybackUntilMs = until
+        }
+        watchWebView.setKeepPlayingInBackground(true)
+        watchWebView.onResume()
+        safeEvalJs(adBlockEngine.buildProtectWatchPlaybackScript(durationMs))
+    }
+
     fun togglePlayPause() {
         if (!isActive || !isWebViewAlive) return
         safeEvalJs(adBlockEngine.buildMainTogglePlayScript()) { res ->
             val nowPlaying = res == "true"
             userPaused = !nowPlaying
+            if (!nowPlaying) {
+                protectPlaybackUntilMs = 0L
+            }
             updatePlayPauseUi(nowPlaying)
             if (nowPlaying) {
                 if (state == WatchPlayerState.MINI) scheduleAutoHideControls()
@@ -2011,6 +2026,10 @@ class WatchMiniPlayerController(
 
     override fun onPlaybackStateChanged(isPlaying: Boolean) {
         if (!isActive) return
+        if (!isPlaying && !userPaused && android.os.SystemClock.uptimeMillis() < protectPlaybackUntilMs) {
+            safeEvalJs(adBlockEngine.buildProtectWatchPlaybackScript(5000L))
+            return
+        }
         if (this.isPlaying == isPlaying) return
         userPaused = !isPlaying
         updatePlayPauseUi(isPlaying)
@@ -2087,8 +2106,9 @@ class WatchMiniPlayerController(
     }
 
     override fun onSubscribeRequested(channelName: String, channelUrl: String, avatarUrl: String) {
+        val cleanName = channelName.takeUnless { it.equals("YouTube Channel", ignoreCase = true) }.orEmpty()
         host.onWatchSubscribeRequested(
-            channelName.ifBlank { activeVideoChannel },
+            cleanName.ifBlank { activeVideoChannel },
             channelUrl,
             avatarUrl
         )
