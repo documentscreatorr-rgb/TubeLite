@@ -79,6 +79,8 @@ class OfflinePlayerActivity : AppCompatActivity() {
     private var currentSpeedIndex = 1 // 1.0x
     private var hasAppliedInitialSeek = false
     private var lastDbPersistAtMs = 0L
+    private var pendingSeekTargetMs = -1L
+    private var pendingSeekLockUntilMs = 0L
 
     private var enteringPipMode = false
     private var pendingPipExitDecision = false
@@ -322,25 +324,31 @@ class OfflinePlayerActivity : AppCompatActivity() {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val dur = player?.duration?.takeIf { it > 0L } ?: return
-                val targetMs = (dur * progress.toLong()) / 1000L
+                val targetMs = (dur * progress.toLong()) / SEEKBAR_MAX
                 binding.tvPosition.text = formatTimeMs(targetMs)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
                 isScrubbing = true
+                pendingSeekTargetMs = -1L
+                pendingSeekLockUntilMs = 0L
                 handler.removeCallbacks(autoHideControlsRunnable)
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 isScrubbing = false
                 val dur = player?.duration?.takeIf { it > 0L } ?: return
-                val pct = seekBar?.progress ?: 0
-                val rawMs = (dur * pct.toLong()) / 1000L
-                val targetMs = if (dur > 3000L && pct < 995) {
-                    rawMs.coerceAtMost(dur - 1000L)
+                val pct = (seekBar?.progress ?: 0).coerceIn(0, SEEKBAR_MAX.toInt())
+                val rawMs = (dur * pct.toLong()) / SEEKBAR_MAX
+                val targetMs = if (dur > 1200L && pct < (SEEKBAR_MAX.toInt() - 25)) {
+                    rawMs.coerceAtMost(dur - 350L)
                 } else {
                     rawMs.coerceIn(0L, dur)
                 }
+                pendingSeekTargetMs = targetMs
+                pendingSeekLockUntilMs = SystemClock.uptimeMillis() + 750L
+                binding.tvPosition.text = formatTimeMs(targetMs)
+                binding.seekBar.progress = ((targetMs * SEEKBAR_MAX) / dur).toInt().coerceIn(0, SEEKBAR_MAX.toInt())
                 player?.seekTo(targetMs)
                 scheduleControlsAutoHide()
             }
@@ -439,7 +447,12 @@ class OfflinePlayerActivity : AppCompatActivity() {
                 isScrubbing = false
                 val targetSec = landscapeGestureController.finishSeekGesture(commit)
                 if (targetSec != null) {
-                    player?.seekTo(targetSec * 1000L)
+                    val targetMs = targetSec * 1000L
+                    pendingSeekTargetMs = targetMs
+                    pendingSeekLockUntilMs = SystemClock.uptimeMillis() + 750L
+                    updateScrubPreviewUi(targetSec)
+                    player?.seekTo(targetMs)
+                } else {
                     updateProgressUi()
                 }
                 scheduleControlsAutoHide()
@@ -555,7 +568,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
         val targetMs = (targetSec.toLong() * 1000L).coerceIn(0L, dur.takeIf { it > 0L } ?: Long.MAX_VALUE)
         binding.tvPosition.text = formatTimeMs(targetMs)
         if (dur > 0L) {
-            binding.seekBar.progress = ((targetMs * 1000L) / dur).toInt().coerceIn(0, 1000)
+            binding.seekBar.progress = ((targetMs * SEEKBAR_MAX) / dur).toInt().coerceIn(0, SEEKBAR_MAX.toInt())
         }
     }
 
@@ -612,7 +625,7 @@ class OfflinePlayerActivity : AppCompatActivity() {
             .build().also { instance ->
             player = instance
             binding.playerView.player = instance
-            instance.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            instance.setSeekParameters(SeekParameters.EXACT)
             instance.setPlaybackSpeed(SPEED_STEPS[currentSpeedIndex])
             instance.repeatMode = if (app.repository.appSettings.value.loopVideoEnabled) {
                 Player.REPEAT_MODE_ONE
@@ -753,6 +766,8 @@ class OfflinePlayerActivity : AppCompatActivity() {
         val exo = player ?: return
         val dur = exo.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
         val target = (exo.currentPosition + deltaMs).coerceIn(0L, dur)
+        pendingSeekTargetMs = target
+        pendingSeekLockUntilMs = SystemClock.uptimeMillis() + 650L
         exo.seekTo(target)
         updateProgressUi()
     }
@@ -796,8 +811,20 @@ class OfflinePlayerActivity : AppCompatActivity() {
         val pos = exo.currentPosition.coerceAtLeast(0L)
         binding.tvDuration.text = formatTimeMs(dur)
         if (!isScrubbing) {
-            binding.tvPosition.text = formatTimeMs(pos)
-            binding.seekBar.progress = if (dur > 0L) ((pos * 1000L) / dur).toInt().coerceIn(0, 1000) else 0
+            val now = SystemClock.uptimeMillis()
+            val lockedPos = if (pendingSeekTargetMs >= 0L && now < pendingSeekLockUntilMs) {
+                if (kotlin.math.abs(pos - pendingSeekTargetMs) <= 1200L) {
+                    pendingSeekTargetMs = -1L
+                    pos
+                } else {
+                    pendingSeekTargetMs
+                }
+            } else {
+                pendingSeekTargetMs = -1L
+                pos
+            }
+            binding.tvPosition.text = formatTimeMs(lockedPos)
+            binding.seekBar.progress = if (dur > 0L) ((lockedPos * SEEKBAR_MAX) / dur).toInt().coerceIn(0, SEEKBAR_MAX.toInt()) else 0
         }
     }
 
@@ -1088,7 +1115,8 @@ class OfflinePlayerActivity : AppCompatActivity() {
         private const val PIP_CONTROL_PLAY_PAUSE = 2
         private const val PIP_CONTROL_FORWARD = 3
         private const val EXTRA_VIDEO_ID = "extra_video_id"
-        private const val PROGRESS_TICK_MS = 1000L
+        private const val PROGRESS_TICK_MS = 250L
+        private const val SEEKBAR_MAX = 10_000L
         private const val DB_PERSIST_INTERVAL_MS = 12_000L
         private val SPEED_STEPS = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 

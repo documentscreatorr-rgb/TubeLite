@@ -567,4 +567,24 @@ class AdBlockEngineTest {
         assertTrue(watchScript.contains("__tl_ni_profile"))
         assertTrue(watchScript.contains("hideCardAndGridWrapper"))
     }
+
+    @Test
+    fun `online scrubber uses direct 1to1 finger-X mapping without damping or TrustedHTML error and holds position on release`() {
+        val engine = AdBlockEngine(isEnabled = true)
+        val watchScript = engine.buildInjectionScript(
+            isDarkTheme = true,
+            settings = AppSettings(),
+            isWatchWebView = true
+        )
+
+        assertTrue(watchScript.contains("(touch.clientX - rect.left) / rect.width"))
+        assertFalse(watchScript.contains("damping = dy > 34"))
+        assertFalse(watchScript.contains("scrubHudEl.innerHTML"))
+        assertTrue(watchScript.contains("ensureOnlineScrubHudParts"))
+        assertTrue(watchScript.contains("queryAllDeep(document, barCandidateSel, false)"))
+        assertTrue(watchScript.contains("document.addEventListener('pointermove'"))
+        assertTrue(watchScript.contains("scrubCommitHold"))
+        assertTrue(watchScript.contains("ignoreStaleProgressUntil"))
+        assertTrue(watchScript.contains("syncNativeBarVisualRatio"))
+    }
 }

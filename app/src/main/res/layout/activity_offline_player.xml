@@ -229,9 +229,14 @@
                 android:layout_width="0dp"
                 android:layout_height="48dp"
                 android:layout_weight="1"
-                android:max="1000"
+                android:max="10000"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:progressBackgroundTint="#55FFFFFF"
                 android:progressTint="@color/yt_red"
-                android:thumbTint="@color/yt_red" />
+                android:splitTrack="false"
+                android:thumb="@drawable/bg_offline_seek_thumb"
+                android:thumbTint="@null" />
 
             <TextView
                 android:id="@+id/tvDuration"

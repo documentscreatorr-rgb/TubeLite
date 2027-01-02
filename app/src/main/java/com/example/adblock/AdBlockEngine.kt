@@ -2342,6 +2342,12 @@ class AdBlockEngine(
               border: 2px solid #FFFFFF !important;
               box-shadow: none !important;
             }
+            .ytm-progress-bar-playhead-dot,
+            .progress-bar-playhead-dot,
+            .ytProgressBarPlayheadProgressBarPlayheadDot {
+              width: 14px !important;
+              height: 14px !important;
+            }
 
             /* Crisp icons without transparent/translucent circular backdrop behind play/pause/resume button */
             ytm-custom-control .player-control-play-pause-icon,
@@ -2473,6 +2479,10 @@ class AdBlockEngine(
           let lastCaptionAttemptUrl = '';
           let lastSkipReportAt = 0;
           let lastProgressReportAt = 0;
+          let ignoreStaleProgressUntil = 0;
+          let pointerBarBlockUntil = 0;
+          let scrubCommitHold = null;
+          let scrubCommitHideTimer = null;
           let lastUnmutedVideoSrc = '';
           let lastSeekTarget = -1;
           let lastSeekAt = 0;
@@ -3890,6 +3900,7 @@ class AdBlockEngine(
           function reportProgress(force) {
             if (!isDedicatedWatchPage() || adWasShowing) return;
             const now = Date.now();
+            if (!force && now < ignoreStaleProgressUntil) return;
             const fastMode = !!(window.__tlWatchMiniActive || window.__tlPipActive);
             const minInterval = fastMode ? 750 : 1500;
             if (!force && now - lastProgressReportAt < minInterval) return;
@@ -5007,6 +5018,16 @@ class AdBlockEngine(
             window.__tlLastUserSeekAt = now;
             lastKickstartAt = 0;
             const activeScrub = !!(scrubberTouchActive || root.hasAttribute('data-tubelite-native-scrub'));
+            if (scrubCommitHold && Math.abs((tgt.currentTime || 0) - scrubCommitHold.target) <= 2.5) {
+              if (scrubCommitHideTimer) {
+                clearTimeout(scrubCommitHideTimer);
+                scrubCommitHideTimer = null;
+              }
+              scrubCommitHold = null;
+              setTimeout(() => {
+                if (!barScrubState && !scrubCommitHold) hideOnlineScrubHud();
+              }, 90);
+            }
             if (!activeScrub) {
               handleVideoAdsFast();
             }
@@ -5570,6 +5591,7 @@ class AdBlockEngine(
           let barScrubState = null;
           let suppressBarClickUntil = 0;
           let scrubHudEl = null;
+          let scrubHudParts = null;
 
           function formatScrubSeconds(totalSec) {
             const s = Math.max(0, Math.floor(totalSec || 0));
@@ -5582,77 +5604,154 @@ class AdBlockEngine(
 
           function findFullProgressBarHost(target, path, clientX, clientY) {
             if (!isDedicatedWatchPage() || isShortsRoute()) return null;
-            if (findInPathOrClosest(target, path, 'button, a[href], ytm-menu-renderer, [aria-label*="Settings" i], [aria-label*="Caption" i], [aria-label*="Fullscreen" i], [aria-label*="Minimize" i], .player-control-play-pause-icon')) {
+            const explicitSliderPart = findInPathOrClosest(
+              target,
+              path,
+              '[role="slider"], .ytProgressBarPlayheadHost, .ytProgressBarPlayheadProgressBarPlayheadDot, .ytp-scrubber-container, .ytp-scrubber-button'
+            );
+            if (!explicitSliderPart &&
+                findInPathOrClosest(target, path, 'button, a[href], ytm-menu-renderer, [aria-label*="Settings" i], [aria-label*="Caption" i], [aria-label*="Fullscreen" i], [aria-label*="Minimize" i], .player-control-play-pause-icon')) {
               return null;
             }
             const strictBarSel = '.ytProgressBarHost, ytm-progress-bar, yt-progress-bar, .ytp-progress-bar-container, .ytp-progress-bar, .ytm-progress-bar, .ytm-progress-bar-line, .progress-bar-line, [role="slider"]';
             let barHost = findInPathOrClosest(target, path, strictBarSel);
+            const barCandidateSel = '.ytProgressBarHost, ytm-progress-bar, yt-progress-bar, .ytp-progress-bar-container, .ytp-progress-bar, .ytm-progress-bar-line, [role="slider"]';
             if (!barHost && Number.isFinite(clientY)) {
-              const candidates = document.querySelectorAll('.ytProgressBarHost, ytm-progress-bar, yt-progress-bar, .ytp-progress-bar-container, .ytp-progress-bar, .ytm-progress-bar-line');
+              const candidates = queryAllDeep(document, barCandidateSel, false);
+              let bestScore = -1;
               for (let i = 0; i < candidates.length; i++) {
                 const c = candidates[i];
                 if (!c || !c.isConnected) continue;
                 const r = c.getBoundingClientRect();
-                if (r.width >= 80 && Math.abs(clientY - (r.top + r.height * 0.5)) <= 24 && clientX >= (r.left - 16) && clientX <= (r.right + 16)) {
-                  barHost = c;
-                  break;
+                const dist = Math.abs(clientY - (r.top + r.height * 0.5));
+                if (r.width >= 80 && dist <= 44 && clientX >= (r.left - 24) && clientX <= (r.right + 24)) {
+                  const score = r.width - dist * 2;
+                  if (score > bestScore) {
+                    bestScore = score;
+                    barHost = c;
+                  }
                 }
               }
             }
             if (!barHost) return null;
             let best = barHost;
             let bestRect = best.getBoundingClientRect();
-            let curr = best.parentElement;
-            for (let step = 0; step < 5 && curr && curr !== document.body; step++) {
-              if (curr.matches && curr.matches('.ytProgressBarHost, ytm-progress-bar, yt-progress-bar, .ytp-progress-bar-container, .ytp-progress-bar, .ytm-progress-bar')) {
+            let curr = best.parentElement || (best.getRootNode && best.getRootNode().host) || null;
+            for (let step = 0; step < 12 && curr && curr !== document.body; step++) {
+              if (curr.matches && curr.matches('.ytProgressBarHost, ytm-progress-bar, yt-progress-bar, .ytp-progress-bar-container, .ytp-progress-bar, .ytm-progress-bar, .ytm-progress-bar-line')) {
                 const r = curr.getBoundingClientRect();
-                if (r.width >= Math.max(80, bestRect.width) && r.height <= 64) {
+                if (r.width >= Math.max(80, bestRect.width) && r.height <= 110) {
                   best = curr;
                   bestRect = r;
                 }
               }
-              curr = curr.parentElement;
+              curr = curr.parentElement || (curr.getRootNode && curr.getRootNode().host) || null;
+            }
+            if ((bestRect.width < 80 || bestRect.width < (window.innerWidth * 0.35)) && Number.isFinite(clientY)) {
+              const candidates = queryAllDeep(document, barCandidateSel, false);
+              for (let i = 0; i < candidates.length; i++) {
+                const c = candidates[i];
+                if (!c || !c.isConnected) continue;
+                const r = c.getBoundingClientRect();
+                const dist = Math.abs(clientY - (r.top + r.height * 0.5));
+                if (r.width > bestRect.width && r.width >= 80 && r.height <= 110 && dist <= 44) {
+                  best = c;
+                  bestRect = r;
+                }
+              }
             }
             return bestRect.width >= 80 ? { el: best, rect: bestRect } : null;
           }
 
-          function renderOnlineScrubHud(rect, ratio, targetSec, durSec) {
-            if (!rect || rect.width < 40) return;
+          function ensureOnlineScrubHudParts() {
+            const hostParent = document.fullscreenElement || document.body || root;
             if (!scrubHudEl || !scrubHudEl.isConnected) {
+              // Trusted-Types-safe DOM creation (never assign innerHTML on m.youtube.com!).
               scrubHudEl = document.createElement('div');
               scrubHudEl.id = 'tubelite-scrub-hud';
-              scrubHudEl.style.cssText = 'position:fixed;z-index:2147483645;pointer-events:none;left:0;top:0;width:0;height:0;';
-              scrubHudEl.innerHTML =
-                '<div data-tl-hud-track="1" style="position:absolute;left:0;right:0;height:4px;border-radius:999px;background:rgba(255,255,255,0.28);overflow:visible;">' +
-                '<div data-tl-hud-fill="1" style="height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#0D6EFD 0%,#389BFF 100%);"></div>' +
-                '<div data-tl-hud-dot="1" style="position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;margin-left:-7px;border-radius:50%;background:#389BFF;border:2px solid #FFFFFF;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></div>' +
-                '</div>' +
-                '<div data-tl-hud-pill="1" style="position:absolute;transform:translateX(-50%);padding:4px 10px;border-radius:999px;background:rgba(14,21,32,0.92);color:#EBF2FA;border:1px solid rgba(56,155,255,0.45);font-size:12px;font-weight:600;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.35);"></div>';
-              (document.fullscreenElement || document.body || root).appendChild(scrubHudEl);
+              scrubHudEl.style.cssText = 'position:fixed;z-index:2147483645;pointer-events:none;left:0;top:0;width:0;height:0;display:none;';
+
+              const track = document.createElement('div');
+              track.setAttribute('data-tl-hud-track', '1');
+              track.style.cssText = 'position:absolute;left:0;right:0;height:5px;border-radius:999px;background:rgba(255,255,255,0.32);overflow:visible;';
+
+              const fill = document.createElement('div');
+              fill.setAttribute('data-tl-hud-fill', '1');
+              fill.style.cssText = 'height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#0D6EFD 0%,#389BFF 100%);';
+
+              const dot = document.createElement('div');
+              dot.setAttribute('data-tl-hud-dot', '1');
+              dot.style.cssText = 'position:absolute;top:50%;width:18px;height:18px;margin-top:-9px;margin-left:-9px;border-radius:50%;background:#389BFF;border:2.5px solid #FFFFFF;box-shadow:0 1px 6px rgba(0,0,0,0.55);';
+
+              const pill = document.createElement('div');
+              pill.setAttribute('data-tl-hud-pill', '1');
+              pill.style.cssText = 'position:absolute;transform:translateX(-50%);padding:4px 10px;border-radius:999px;background:rgba(14,21,32,0.92);color:#EBF2FA;border:1px solid rgba(56,155,255,0.5);font-size:12px;font-weight:600;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.38);';
+
+              track.appendChild(fill);
+              track.appendChild(dot);
+              scrubHudEl.appendChild(track);
+              scrubHudEl.appendChild(pill);
+              scrubHudParts = { fill: fill, dot: dot, pill: pill };
+              hostParent.appendChild(scrubHudEl);
+            } else if (scrubHudEl.parentNode !== hostParent) {
+              hostParent.appendChild(scrubHudEl);
             }
-            const pct = Math.max(0, Math.min(100, ratio * 100));
+            return scrubHudParts;
+          }
+
+          function renderOnlineScrubHud(rect, ratio, targetSec, durSec) {
+            if (!rect || rect.width < 40) return;
+            const parts = ensureOnlineScrubHudParts();
+            if (!parts) return;
+            const clampedRatio = Math.max(0, Math.min(1, ratio));
+            const pct = clampedRatio * 100;
             const cy = rect.top + rect.height * 0.5;
             scrubHudEl.style.display = 'block';
             scrubHudEl.style.left = rect.left + 'px';
-            scrubHudEl.style.top = (cy - 2) + 'px';
+            scrubHudEl.style.top = (cy - 2.5) + 'px';
             scrubHudEl.style.width = rect.width + 'px';
-            scrubHudEl.style.height = '4px';
-            const fill = scrubHudEl.querySelector('[data-tl-hud-fill]');
-            const dot = scrubHudEl.querySelector('[data-tl-hud-dot]');
-            const pill = scrubHudEl.querySelector('[data-tl-hud-pill]');
-            if (fill) fill.style.width = pct.toFixed(2) + '%';
-            if (dot) dot.style.left = pct.toFixed(2) + '%';
-            if (pill) {
-              pill.style.left = Math.max(44, Math.min(rect.width - 44, rect.width * ratio)) + 'px';
-              pill.style.top = '-34px';
-              pill.textContent = formatScrubSeconds(targetSec) + ' / ' + formatScrubSeconds(durSec);
-            }
+            scrubHudEl.style.height = '5px';
+            parts.fill.style.width = pct.toFixed(3) + '%';
+            parts.dot.style.left = pct.toFixed(3) + '%';
+            parts.pill.style.left = Math.max(46, Math.min(rect.width - 46, rect.width * clampedRatio)) + 'px';
+            parts.pill.style.top = '-40px';
+            parts.pill.textContent = formatScrubSeconds(targetSec) + ' / ' + formatScrubSeconds(durSec);
           }
 
           function hideOnlineScrubHud() {
             if (scrubHudEl) {
               scrubHudEl.style.display = 'none';
             }
+          }
+
+          function syncNativeBarVisualRatio(barEl, ratio) {
+            try {
+              const scope = barEl || document;
+              const pct = Math.max(0, Math.min(100, ratio * 100)).toFixed(2) + '%';
+              const playedNodes = queryAllDeep(
+                scope,
+                '.ytProgressBarLineProgressBarPlayed, .ytm-progress-bar-played, .progress-bar-played, .ytp-play-progress',
+                false
+              );
+              for (let i = 0; i < playedNodes.length; i++) {
+                const n = playedNodes[i];
+                if (n && n.style) {
+                  n.style.width = pct;
+                  n.style.transform = '';
+                }
+              }
+              const headNodes = queryAllDeep(
+                scope,
+                '.ytProgressBarPlayheadHost, .ytm-progress-bar-playhead, .ytp-scrubber-container',
+                false
+              );
+              for (let i = 0; i < headNodes.length; i++) {
+                const n = headNodes[i];
+                if (n && n.style) {
+                  n.style.left = pct;
+                }
+              }
+            } catch (_) {}
           }
 
           document.addEventListener('touchstart', (e) => {
@@ -5673,21 +5772,29 @@ class AdBlockEngine(
                     let dur = (player && typeof player.getDuration === 'function') ? Number(player.getDuration()) : 0;
                     if (!(dur > 1) && video && Number.isFinite(video.duration)) dur = video.duration;
                     if (dur > 1 && video) {
+                      if (scrubCommitHideTimer) {
+                        clearTimeout(scrubCommitHideTimer);
+                        scrubCommitHideTimer = null;
+                      }
+                      scrubCommitHold = null;
+                      pendingPlayerTapIntent = null;
                       const ratio = Math.max(0, Math.min(1, (tx - barInfo.rect.left) / barInfo.rect.width));
-                      const safeMax = dur > 4 ? (dur - 1.5) : (dur * 0.96);
+                      const safeMax = dur > 3 ? (dur - 0.8) : (dur * 0.96);
                       const initialTarget = Math.max(0, Math.min(safeMax, ratio * dur));
                       barScrubState = {
+                        barEl: barInfo.el,
                         rect: barInfo.rect,
                         dur: dur,
                         safeMax: safeMax,
-                        lastX: tx,
                         ratio: ratio,
                         target: initialTarget,
                         wasPlaying: !video.paused && !video.ended
                       };
                       root.setAttribute('data-tubelite-native-scrub', 'true');
                       updateScrubberTouchLock(true);
+                      window.__tlLastUserSeekAt = Date.now();
                       renderOnlineScrubHud(barInfo.rect, ratio, initialTarget, dur);
+                      syncNativeBarVisualRatio(barInfo.el, ratio);
                       e.preventDefault();
                       e.stopPropagation();
                       e.stopImmediatePropagation();
@@ -5714,15 +5821,13 @@ class AdBlockEngine(
               if (!e.touches || e.touches.length !== 1) return;
               const touch = e.touches[0];
               const rect = barScrubState.rect;
-              const centerY = rect.top + rect.height * 0.5;
-              const dy = Math.abs(touch.clientY - centerY);
-              const damping = dy > 34 ? 0.38 : 1.0;
-              const deltaRatio = ((touch.clientX - barScrubState.lastX) / rect.width) * damping;
-              barScrubState.lastX = touch.clientX;
-              barScrubState.ratio = Math.max(0, Math.min(1, barScrubState.ratio + deltaRatio));
-              barScrubState.target = Math.max(0, Math.min(barScrubState.safeMax, barScrubState.ratio * barScrubState.dur));
+              // Direct 1:1 absolute finger-X tracking so scrubber dot stays glued beneath the finger
+              const ratio = Math.max(0, Math.min(1, (touch.clientX - rect.left) / rect.width));
+              barScrubState.ratio = ratio;
+              barScrubState.target = Math.max(0, Math.min(barScrubState.safeMax, ratio * barScrubState.dur));
               window.__tlLastUserSeekAt = Date.now();
-              renderOnlineScrubHud(rect, barScrubState.ratio, barScrubState.target, barScrubState.dur);
+              renderOnlineScrubHud(rect, ratio, barScrubState.target, barScrubState.dur);
+              syncNativeBarVisualRatio(barScrubState.barEl, ratio);
               e.preventDefault();
               e.stopPropagation();
               e.stopImmediatePropagation();
@@ -5790,6 +5895,7 @@ class AdBlockEngine(
           document.addEventListener('pointerdown', (e) => {
             if (barScrubState) {
               e.stopPropagation();
+              e.stopImmediatePropagation();
               return;
             }
             const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
@@ -5799,6 +5905,16 @@ class AdBlockEngine(
             if (inMenuSurface) {
               updateScrubberTouchLock(true);
               return;
+            }
+            if (e.isPrimary !== false && !adWasShowing && isDedicatedWatchPage() && !isShortsRoute()) {
+              const hitBar = findFullProgressBarHost(target, path, e.clientX, e.clientY);
+              if (hitBar) {
+                pointerBarBlockUntil = Date.now() + 900;
+                updateScrubberTouchLock(true);
+                e.stopPropagation();
+                e.stopImmediatePropagation();
+                return;
+              }
             }
             const overflowTrigger = findInPathOrClosest(target, path, 'button, ytm-menu-renderer button, yt-icon-button, [role="button"]');
             if (overflowTrigger && !overflowTrigger.closest('#movie_player, ytm-custom-control')) {
@@ -5830,36 +5946,61 @@ class AdBlockEngine(
             }
           }, true);
 
+          document.addEventListener('pointermove', (e) => {
+            if (barScrubState || Date.now() < pointerBarBlockUntil || Date.now() < suppressBarClickUntil) {
+              e.stopPropagation();
+              e.stopImmediatePropagation();
+            }
+          }, true);
+
           function commitBarScrub(cancelled) {
             if (!barScrubState) return;
             const st = barScrubState;
             barScrubState = null;
-            hideOnlineScrubHud();
+            pointerBarBlockUntil = 0;
+            pendingPlayerTapIntent = null;
             root.removeAttribute('data-tubelite-native-scrub');
-            suppressBarClickUntil = Date.now() + 360;
-            if (!cancelled) {
-              const now = Date.now();
-              lastMediaSeekAt = now;
-              window.__tlLastUserSeekAt = now;
-              const { player, video } = getActivePlayerAndVideo();
-              let target = Math.max(0, st.target);
-              const dur = st.dur;
-              if (dur > 4) target = Math.min(dur - 1.5, target);
-              try {
-                if (player && typeof player.seekTo === 'function') {
-                  player.seekTo(target, true);
-                } else if (video) {
-                  video.currentTime = target;
-                }
-                if (st.wasPlaying && video && !video.ended) {
-                  seekResumePendingUntil = now + 5000;
-                  scheduleCleanSeekResume(110);
-                }
-                if (window.TubeLiteBridge && typeof window.TubeLiteBridge.reportPlaybackProgress === 'function') {
-                  window.TubeLiteBridge.reportPlaybackProgress(location.href, Math.floor(target), Math.floor(dur));
-                }
-              } catch (_) {}
+            suppressBarClickUntil = Date.now() + 420;
+            if (scrubCommitHideTimer) {
+              clearTimeout(scrubCommitHideTimer);
+              scrubCommitHideTimer = null;
             }
+            if (cancelled) {
+              scrubCommitHold = null;
+              hideOnlineScrubHud();
+              return;
+            }
+            const now = Date.now();
+            lastMediaSeekAt = now;
+            window.__tlLastUserSeekAt = now;
+            ignoreStaleProgressUntil = now + 850;
+            const { player, video } = getActivePlayerAndVideo();
+            let target = Math.max(0, st.target);
+            const dur = st.dur;
+            if (dur > 3) target = Math.min(dur - 0.8, target);
+            else if (dur > 1) target = Math.min(dur * 0.96, target);
+            renderOnlineScrubHud(st.rect, st.ratio, target, dur);
+            syncNativeBarVisualRatio(st.barEl, st.ratio);
+            scrubCommitHold = { target: target, until: now + 700 };
+            scrubCommitHideTimer = setTimeout(() => {
+              scrubCommitHideTimer = null;
+              scrubCommitHold = null;
+              if (!barScrubState) hideOnlineScrubHud();
+            }, 700);
+            try {
+              if (player && typeof player.seekTo === 'function') {
+                player.seekTo(target, true);
+              } else if (video) {
+                video.currentTime = target;
+              }
+              if (st.wasPlaying && video && !video.ended) {
+                seekResumePendingUntil = now + 5000;
+                scheduleCleanSeekResume(110);
+              }
+              if (window.TubeLiteBridge && typeof window.TubeLiteBridge.reportPlaybackProgress === 'function') {
+                window.TubeLiteBridge.reportPlaybackProgress(location.href, target, dur);
+              }
+            } catch (_) {}
           }
 
           function releaseScrubberTouchLock() {
@@ -5876,7 +6017,9 @@ class AdBlockEngine(
                   seekResumePendingUntil = Date.now() + 5000;
                   scheduleCleanSeekResume(110);
                 }
-                reportProgress(true);
+                if (Date.now() >= ignoreStaleProgressUntil) {
+                  reportProgress(true);
+                }
               }
             }
           }
@@ -5901,13 +6044,16 @@ class AdBlockEngine(
             releaseScrubberTouchLock();
           }, true);
           document.addEventListener('pointerup', (e) => {
-            if (Date.now() < suppressBarClickUntil) {
+            if (barScrubState || Date.now() < pointerBarBlockUntil || Date.now() < suppressBarClickUntil) {
               e.stopPropagation();
+              e.stopImmediatePropagation();
             }
+            pointerBarBlockUntil = 0;
             releaseScrubberTouchLock();
           }, true);
           document.addEventListener('pointercancel', () => {
             commitBarScrub(true);
+            pointerBarBlockUntil = 0;
             pendingPlayerTapIntent = null;
             releaseScrubberTouchLock();
           }, true);

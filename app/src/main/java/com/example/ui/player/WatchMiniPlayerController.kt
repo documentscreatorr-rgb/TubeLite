@@ -954,7 +954,7 @@ class WatchMiniPlayerController(
         if (clamped != null) {
             lastManualSeekAtMs = android.os.SystemClock.uptimeMillis()
             cancelPendingSeekRetry()
-            ignoreProgressUntilMs = lastManualSeekAtMs + 500L
+            ignoreProgressUntilMs = lastManualSeekAtMs + 900L
             currentTimeSec = clamped
             if (durationSec > 0) {
                 val permille = ((currentTimeSec.toLong() * 1000L) / durationSec.toLong()).toInt().coerceIn(0, 1000)
